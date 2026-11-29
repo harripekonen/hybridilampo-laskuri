@@ -928,24 +928,36 @@ function parseNaiveUtcMs(isoStr) {
     );
 }
 
-function getNowNaiveUtcMs() {
-    try {
-        const parts = new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'Europe/Helsinki',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-            hourCycle: 'h23'
-        }).formatToParts(new Date());
+let helsinkiPartsFmt = null;
+try {
+    helsinkiPartsFmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Helsinki',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23'
+    });
+} catch (_) {
+    helsinkiPartsFmt = null;
+}
+
+function dateToHelsinkiNaiveUtcMs(dateObj) {
+    if (helsinkiPartsFmt) {
+        const parts = helsinkiPartsFmt.formatToParts(dateObj);
         const get = (t) => Number(parts.find(p => p.type === t)?.value || 0);
         return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-    } catch (_) {
-        const now = new Date();
-        return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds());
     }
+    return Date.UTC(
+        dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate(),
+        dateObj.getHours(), dateObj.getMinutes(), dateObj.getSeconds()
+    );
+}
+
+function getNowNaiveUtcMs() {
+    return dateToHelsinkiNaiveUtcMs(new Date());
 }
 
 function pad2(n) {
@@ -1050,6 +1062,86 @@ function evalBinnedMonth(mEntry, thresh) {
     return { nTot, sTot, hAcc, sAcc };
 }
 
+async function fetchLiveSahkotinOverlay() {
+    const now = new Date();
+    const startUtc = new Date(now.getTime() - 3 * 86400000);
+    const endUtc = new Date(now.getTime() + 2 * 86400000);
+    const sParam = encodeURIComponent(startUtc.toISOString());
+    const eParam = encodeURIComponent(endUtc.toISOString());
+    const url = `https://sahkotin.fi/prices?quarter&fix&vat&start=${sParam}&end=${eParam}`;
+
+    const resp = await fetch(url);
+    if (!resp.ok) return false;
+    const data = await resp.json();
+    const items = Array.isArray(data.prices) ? data.prices : [];
+    if (items.length === 0) return false;
+
+    const q15Map = new Map();
+    const hrBuckets = new Map();
+    let maxFetchedMs = -Infinity;
+
+    for (const item of items) {
+        if (!item || !item.date || !Number.isFinite(Number(item.value))) continue;
+        const ms = dateToHelsinkiNaiveUtcMs(new Date(item.date));
+        const aligned15 = Math.round(ms / 900000) * 900000;
+        const val = Number(Number(item.value).toFixed(2)) || 0;
+        q15Map.set(aligned15, val);
+        if (aligned15 > maxFetchedMs) maxFetchedMs = aligned15;
+
+        const hrMs = Math.floor(aligned15 / 3600000) * 3600000;
+        if (!hrBuckets.has(hrMs)) hrBuckets.set(hrMs, []);
+        hrBuckets.get(hrMs).push(val);
+    }
+
+    if (q15Map.size === 0) return false;
+
+    // 1. Päivitä 15 min taulukko
+    if (spot15mPrices.length > 0 && spot15mStart) {
+        const s15Ms = parseNaiveUtcMs(spot15mStart);
+        const sorted15 = Array.from(q15Map.keys()).sort((a, b) => a - b);
+        for (const t of sorted15) {
+            const idx = Math.round((t - s15Ms) / 900000);
+            if (idx < 0) continue;
+            while (spot15mPrices.length < idx) {
+                spot15mPrices.push(spot15mPrices[spot15mPrices.length - 1]);
+            }
+            spot15mPrices[idx] = q15Map.get(t);
+        }
+    } else {
+        const sorted15 = Array.from(q15Map.keys()).sort((a, b) => a - b);
+        const minMs = sorted15[0];
+        const maxMs = sorted15[sorted15.length - 1];
+        const dt = new Date(minMs);
+        spot15mStart = `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}T${pad2(dt.getUTCHours())}:${pad2(dt.getUTCMinutes())}:00`;
+        const arr = [];
+        let lastV = q15Map.get(minMs);
+        for (let t = minMs; t <= maxMs; t += 900000) {
+            if (q15Map.has(t)) lastV = q15Map.get(t);
+            arr.push(lastV);
+        }
+        spot15mPrices = arr;
+    }
+
+    // 2. Päivitä tuntitaulukko (deduplikoiduista 15 min hinnoista)
+    if (spotHourlyPrices.length > 8000) {
+        const sHrMs = parseNaiveUtcMs(spotHourlyStart);
+        const sortedHr = Array.from(hrBuckets.keys()).sort((a, b) => a - b);
+        for (const hrMs of sortedHr) {
+            const idx = Math.round((hrMs - sHrMs) / 3600000);
+            if (idx < 0) continue;
+            const vals = hrBuckets.get(hrMs);
+            const avg = Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2)) || 0;
+            while (spotHourlyPrices.length < idx) {
+                spotHourlyPrices.push(spotHourlyPrices[spotHourlyPrices.length - 1]);
+            }
+            spotHourlyPrices[idx] = avg;
+        }
+        cachedBaseHourly = null;
+    }
+
+    return maxFetchedMs;
+}
+
 async function initData() {
     refreshOilCache();
     runSimulation();
@@ -1086,6 +1178,25 @@ async function initData() {
         if (document.getElementById('tab-charts').classList.contains('active')) {
             applyRangeDaysToZoom(selectedRangeDays);
             renderCharts();
+        }
+
+        // Täydennetään uusimmat 15 min hinnat (tänään + huomenna) suoraan Sähkötin API:sta ilman GitHub Actions -viivettä
+        try {
+            const liveMaxMs = await fetchLiveSahkotinOverlay();
+            if (liveMaxMs) {
+                const nowDt = new Date(getNowNaiveUtcMs());
+                const liveTimeStr = `${pad2(nowDt.getUTCHours())}:${pad2(nowDt.getUTCMinutes())}`;
+                const endDt = new Date(liveMaxMs - 60000);
+                const endDateStr = `${pad2(endDt.getUTCDate())}.${pad2(endDt.getUTCMonth() + 1)}.`;
+                badge.innerText = `✅ Live-spot (${liveTimeStr} • hinnat ${endDateStr} asti)`;
+                runSimulation();
+                if (document.getElementById('tab-charts').classList.contains('active')) {
+                    applyRangeDaysToZoom(selectedRangeDays);
+                    renderCharts();
+                }
+            }
+        } catch (_) {
+            // Sähkötin live-täydennys on vapaaehtoinen; pohjadata toimii sellaisenaan
         }
     } catch (err) {
         // Fallback in use
@@ -1915,13 +2026,19 @@ function renderCharts({ fromZoom = false } = {}) {
                 }
             },
             legend: {
-                type: isMobile ? 'scroll' : 'plain',
-                data: [
-                    'Spot-hinta (snt/kWh)',
-                    'Neste 21260 kannattavuusraja',
-                    'Tilastokeskus kannattavuusraja',
-                    'Min–Max vaihteluväli'
-                ],
+                type: window.innerWidth <= 900 ? 'scroll' : 'plain',
+                data: showBand
+                    ? [
+                        'Spot-hinta (snt/kWh)',
+                        'Neste 21260 kannattavuusraja',
+                        'Tilastokeskus kannattavuusraja',
+                        'Min–Max vaihteluväli'
+                    ]
+                    : [
+                        'Spot-hinta (snt/kWh)',
+                        'Neste 21260 kannattavuusraja',
+                        'Tilastokeskus kannattavuusraja'
+                    ],
                 selected: legendSelected,
                 top: 0,
                 textStyle: { fontSize: isMobile ? 11 : 12 }

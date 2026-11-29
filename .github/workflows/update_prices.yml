@@ -2,10 +2,11 @@ name: Päivitä sähkön ja Nesteen polttoöljyn hinnat
 
 on:
   schedule:
-    # 11:15, 12:15 ja 13:15 UTC kattavat klo 14:15 ja 15:15 Suomen aikaa
+    # Epätasainen minuutti (:19) vähentää GitHub Actionsin ruuhkajonoa.
+    # 11:19, 12:19 ja 13:19 UTC kattavat klo ~14:19 ja ~15:19 Suomen aikaa
     # sekä kesäajassa (UTC+3) että talviajassa (UTC+2). Alla oleva aikaportti
-    # varmistaa, että ajo suoritetaan vain klo 14 tai 15 Suomen aikaa.
-    - cron: '15 11,12,13 * * *'
+    # ohittaa vain liian aikaisen klo 13 -ajon, mutta sallii myöhästyneet ajot (>= 14).
+    - cron: '19 11,12,13 * * *'
   workflow_dispatch:
     inputs:
       backfill_15m:
@@ -21,16 +22,16 @@ jobs:
   update-data:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Finnish time window (14:xx–15:xx)
+      - name: Check Finnish time window (>= 14:00)
         id: window
         run: |
-          FIN_HOUR=$(TZ=Europe/Helsinki date +%H)
+          FIN_HOUR=$((10#$(TZ=Europe/Helsinki date +%H)))
           echo "Suomen aika: $(TZ=Europe/Helsinki date '+%Y-%m-%d %H:%M %Z') (tunti: $FIN_HOUR)"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$FIN_HOUR" = "14" ] || [ "$FIN_HOUR" = "15" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$FIN_HOUR" -ge 14 ]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "Ohitetaan ajo: Suomen aika ei ole 14:xx–15:xx."
+            echo "Ohitetaan ajo: Suomen aika on alle klo 14:00 (huomisen hinnat eivät vielä julkaistu)."
           fi
 
       - name: Checkout repository
