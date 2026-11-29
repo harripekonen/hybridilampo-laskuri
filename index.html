@@ -292,7 +292,7 @@
         <div class="header-top">
             <div>
                 <h1>Älykäs Hybridilämpö – Laskuri & Tietopankki</h1>
-                <p>Öljykattilan sähkövastuksen pörssisähköohjaus (data 2021–2026 + Neste 21260 seuranta)</p>
+                <p id="headerSubtitle">Öljykattilan sähkövastuksen pörssisähköohjaus (data 2021–2026 + Neste 21260 seuranta)</p>
             </div>
             <div class="status-badge" id="dataStatusBadge">✅ Valmis (2021–2026 data ladattu)</div>
         </div>
@@ -359,7 +359,7 @@
 
                 <div id="fixedThresholdBox">
                     <label>Spot-kynnyshinta (snt/kWh) <span class="val-badge" id="lblThreshold">10,0 snt</span></label>
-                    <input type="range" id="fixedThreshold" min="2.0" max="25.0" step="0.5" value="10.0">
+                    <input type="range" id="fixedThreshold" min="0.0" max="25.0" step="0.5" value="10.0">
                     <div class="hint">Shelly-referenssi käyttää tätä rajaa, mutta ei koskaan ylitä kyseisen kuukauden öljyn kannattavuusrajaa.</div>
                 </div>
 
@@ -382,7 +382,7 @@
 
             <div>
                 <div class="card">
-                    <h2>Vuosikohtainen analyysi (2021–2026)</h2>
+                    <h2 id="yearlyTableTitle">Vuosikohtainen analyysi (2021–2026)</h2>
                     <p style="margin-top:0; color:var(--muted); font-size:0.92rem;">
                         Taulukossa kukin kuukausi on laskettu kyseisen ajankohdan todellisella pörssisähkön tuntihinnalla ja valitulla öljyn hintamallilla.
                     </p>
@@ -481,7 +481,7 @@
                         <button class="btn-chip active" onclick="setChartRange(7, this)">Viimeiset 7 vrk (15 min / 1 h)</button>
                         <button class="btn-chip" onclick="setChartRange(30, this)">Viimeiset 30 vrk (1 h)</button>
                         <button class="btn-chip" onclick="setChartRange(365, this)">Viimeiset 12 kk</button>
-                        <button class="btn-chip" onclick="setChartRange(9999, this)">Koko historia (2021–2026)</button>
+                        <button class="btn-chip" id="btnRangeAll" onclick="setChartRange(9999, this)">Koko historia (2021–2026)</button>
                     </div>
                 </div>
 
@@ -639,6 +639,8 @@ let spotHourlyPrices = [];
 let spotHourlyStart = "2021-01-01T01:00:00";
 let spot15mPrices = [];
 let spot15mStart = null;
+let cachedBaseHourly = null;
+let nesteKeysSorted = [];
 
 const CO2_PER_LITRE = 2.68;
 const CO2_ICE_VS_EV_PER_KM = 0.144;
@@ -651,6 +653,113 @@ let selectedChartRes = 'auto';
 let selectedRangeDays = 7;
 let currentZoomStart = 99.6;
 let currentZoomEnd = 100;
+let isProgrammaticZoom = false;
+let zoomDebounceTimer = null;
+let legendSelected = {
+    'Spot-hinta (snt/kWh)': true,
+    'Neste 21260 kannattavuusraja': true,
+    'Tilastokeskus kannattavuusraja': true,
+    'Min–Max vaihteluväli': true
+};
+
+// Parsii naiivin paikallisen ISO-aikaleiman UTC-millisekunneiksi ilman selaimen aikavyöhyke- tai DST-siirtymiä
+function parseNaiveUtcMs(isoStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(String(isoStr || ''));
+    if (!m) return Date.UTC(2021, 0, 1, 0, 0, 0);
+    return Date.UTC(
+        Number(m[1]),
+        Number(m[2]) - 1,
+        Number(m[3]),
+        Number(m[4] || 0),
+        Number(m[5] || 0),
+        Number(m[6] || 0)
+    );
+}
+
+function getNowNaiveUtcMs() {
+    try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Helsinki',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23'
+        }).formatToParts(new Date());
+        const get = (t) => Number(parts.find(p => p.type === t)?.value || 0);
+        return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+    } catch (_) {
+        const now = new Date();
+        return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds());
+    }
+}
+
+function pad2(n) {
+    return String(n).padStart(2, '0');
+}
+
+function formatIsoDateUtc(ms) {
+    const dt = new Date(ms);
+    return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+function formatMonthUtc(ms) {
+    const dt = new Date(ms);
+    return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}`;
+}
+
+function formatFiDateTimeUtc(ms, includeYear = false) {
+    const dt = new Date(ms);
+    const d = pad2(dt.getUTCDate());
+    const mo = pad2(dt.getUTCMonth() + 1);
+    const h = pad2(dt.getUTCHours());
+    const mi = pad2(dt.getUTCMinutes());
+    if (includeYear) {
+        const yr = String(dt.getUTCFullYear()).slice(-2);
+        return `${d}.${mo}.${yr} ${h}:${mi}`;
+    }
+    return `${d}.${mo}. ${h}:${mi}`;
+}
+
+function readNum(id, fallback, minVal = -Infinity) {
+    const el = document.getElementById(id);
+    if (!el) return fallback;
+    const v = parseFloat(el.value);
+    if (!Number.isFinite(v) || v < minVal) return fallback;
+    return v;
+}
+
+function readInt(id, fallback, minVal = -Infinity) {
+    const el = document.getElementById(id);
+    if (!el) return fallback;
+    const v = parseInt(el.value, 10);
+    if (!Number.isFinite(v) || v < minVal) return fallback;
+    return v;
+}
+
+function refreshOilCache() {
+    nesteKeysSorted = oilData && oilData.daily_neste
+        ? Object.keys(oilData.daily_neste).sort()
+        : [];
+}
+
+function getDataYearBounds() {
+    if (spotHourlyPrices.length > 8000) {
+        const startMs = parseNaiveUtcMs(spotHourlyStart);
+        const endMs = startMs + (spotHourlyPrices.length - 1) * 3600000;
+        return {
+            minYear: new Date(startMs).getUTCFullYear(),
+            maxYear: new Date(endMs).getUTCFullYear()
+        };
+    }
+    const years = Object.keys(FALLBACK_SPOT).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    return {
+        minYear: years.length ? years[0] : 2021,
+        maxYear: years.length ? years[years.length - 1] : 2026
+    };
+}
 
 function switchTab(tabId, btn) {
     document.querySelectorAll('.tab-view').forEach(el => el.classList.remove('active'));
@@ -690,6 +799,7 @@ function evalBinnedMonth(mEntry, thresh) {
 }
 
 async function initData() {
+    refreshOilCache();
     runSimulation();
     const badge = document.getElementById('dataStatusBadge');
     const nocache = '?t=' + Date.now();
@@ -701,13 +811,16 @@ async function initData() {
         ]);
         if (oilRes.status === 'fulfilled' && oilRes.value.ok) {
             oilData = await oilRes.value.json();
+            refreshOilCache();
         }
         if (spotRes.status === 'fulfilled' && spotRes.value.ok) {
             const spotJson = await spotRes.value.json();
             if (spotJson.prices && spotJson.prices.length > 8000) {
                 spotHourlyPrices = spotJson.prices;
                 spotHourlyStart = spotJson.start || "2021-01-01T01:00:00";
-                badge.innerText = `✅ Live-data (${spotJson.updated || oilData.updated || '2021–2026'})`;
+                cachedBaseHourly = null;
+                const { minYear, maxYear } = getDataYearBounds();
+                badge.innerText = `✅ Live-data (${spotJson.updated || oilData.updated || `${minYear}–${maxYear}`})`;
             }
         }
         if (q15Res.status === 'fulfilled' && q15Res.value.ok) {
@@ -727,47 +840,72 @@ async function initData() {
     }
 }
 
-function getStatOilPriceForDate(dt) {
-    const yStr = String(dt.getFullYear());
-    const mIdx = dt.getMonth();
-    if (oilData.monthly && oilData.monthly[yStr] && oilData.monthly[yStr][mIdx] != null) {
-        return oilData.monthly[yStr][mIdx];
+function getStatOilPriceForYM(year, monthIdx) {
+    const yStr = String(year);
+    if (oilData.monthly && oilData.monthly[yStr] && oilData.monthly[yStr][monthIdx] != null) {
+        return oilData.monthly[yStr][monthIdx];
     }
     return oilData.current_price || 1.87;
 }
 
-function getNesteOilPriceForDate(dt) {
-    if (!oilData.daily_neste) return null;
-    const dStr = dt.toISOString().slice(0, 10);
-    if (oilData.daily_neste[dStr] != null) return oilData.daily_neste[dStr];
-    const keys = Object.keys(oilData.daily_neste).sort();
-    if (keys.length === 0) return null;
-    if (dStr >= keys[0]) {
-        let latest = oilData.daily_neste[keys[0]];
-        for (const k of keys) {
-            if (k <= dStr) latest = oilData.daily_neste[k];
-        }
-        return latest;
-    }
-    return null;
+function getStatOilPriceForUtcMs(ms) {
+    const dt = new Date(ms);
+    return getStatOilPriceForYM(dt.getUTCFullYear(), dt.getUTCMonth());
 }
 
-function getOilPriceForDate(dt) {
-    const neste = getNesteOilPriceForDate(dt);
-    return neste !== null ? neste : getStatOilPriceForDate(dt);
+function getNesteOilPriceForDateStr(dStr) {
+    if (!oilData.daily_neste || nesteKeysSorted.length === 0) return null;
+    if (oilData.daily_neste[dStr] != null) return oilData.daily_neste[dStr];
+    if (dStr < nesteKeysSorted[0]) return null;
+    let lo = 0, hi = nesteKeysSorted.length - 1, best = 0;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (nesteKeysSorted[mid] <= dStr) {
+            best = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return oilData.daily_neste[nesteKeysSorted[best]];
+}
+
+function getNesteOilPriceForUtcMs(ms) {
+    return getNesteOilPriceForDateStr(formatIsoDateUtc(ms));
+}
+
+function getOilPriceForUtcMs(ms) {
+    const neste = getNesteOilPriceForUtcMs(ms);
+    return neste !== null ? neste : getStatOilPriceForUtcMs(ms);
+}
+
+function getEffectiveThreshold(controlMode, fixedThresh, breakEven) {
+    if (controlMode === 'dynamic') return breakEven;
+    if (controlMode === 'smart_fixed') return Math.min(fixedThresh, breakEven);
+    return fixedThresh;
 }
 
 function runSimulation() {
-    const qOil = parseFloat(document.getElementById('annualLiters').value) || 2200;
-    const scale = parseInt(document.getElementById('homeScale').value) || 1;
+    const qOil = readNum('annualLiters', 2200, 1);
+    const scale = readInt('homeScale', 1, 1);
     const oilMode = document.getElementById('oilMode').value;
-    const customOil = parseFloat(document.getElementById('customOilPrice').value) || 1.87;
+    const customOil = readNum('customOilPrice', 1.87, 0.01);
     const controlMode = document.getElementById('controlMode').value;
-    const fixedThresh = parseFloat(document.getElementById('fixedThreshold').value) || 10.0;
-    const pAdd = parseFloat(document.getElementById('elecExtras').value) || 8.68;
-    const kwCap = parseFloat(document.getElementById('kwCap').value) || 6.0;
-    const eff = (parseFloat(document.getElementById('efficiency').value) || 85) / 100;
-    const kmPerCar = parseFloat(document.getElementById('kmPerCar').value) || 13200;
+    const fixedThresh = readNum('fixedThreshold', 10.0);
+    const pAdd = readNum('elecExtras', 8.68, 0);
+    const kwCap = readNum('kwCap', 6.0, 0.1);
+    const eff = readNum('efficiency', 85, 1) / 100;
+    const kmPerCar = readNum('kmPerCar', 13200, 1);
+
+    const { minYear, maxYear } = getDataYearBounds();
+    const yearRangeText = `${minYear}–${maxYear}`;
+
+    const headerSub = document.getElementById('headerSubtitle');
+    if (headerSub) headerSub.innerText = `Öljykattilan sähkövastuksen pörssisähköohjaus (data ${yearRangeText} + Neste 21260 seuranta)`;
+    const tableTitle = document.getElementById('yearlyTableTitle');
+    if (tableTitle) tableTitle.innerText = `Vuosikohtainen analyysi (${yearRangeText})`;
+    const btnAll = document.getElementById('btnRangeAll');
+    if (btnAll) btnAll.innerText = `Koko historia (${yearRangeText})`;
 
     document.getElementById('lblLiters').innerText = qOil.toLocaleString('fi-FI') + " L";
     document.getElementById('lblOilPrice').innerText = customOil.toFixed(2).replace('.', ',') + " €/l";
@@ -778,11 +916,12 @@ function runSimulation() {
     const currentOilRef = oilMode === 'current' ? customOil : (oilData.current_price || 1.87);
     const currentOilKwhCents = (currentOilRef * 100) / (10 * eff);
     const currentBreakEvenSpot = currentOilKwhCents - pAdd;
+    const modThresh = getEffectiveThreshold(controlMode, fixedThresh, currentBreakEvenSpot);
 
     document.getElementById('breakevenInfo').innerHTML =
         oilMode === 'historical'
         ? `<strong>Historiallinen öljyn hintamalli (Tilastokeskus + Neste 21260):</strong><br>` +
-          `Jokainen kuukausi (2021–2026) lasketaan sen hetkisellä todellisella öljyn hinnalla. ` +
+          `Jokainen tunti (${yearRangeText}) lasketaan kyseisen ajankohdan todellisella öljyn hinnalla. ` +
           `Nykyhinnalla (${currentOilRef.toFixed(2).replace('.', ',')} €/l) kannattavuusraja on <strong>${currentBreakEvenSpot.toFixed(1).replace('.', ',')} snt/kWh</strong>.`
         : `<strong>Kiinteä öljynhinta (${customOil.toFixed(2).replace('.', ',')} €/l):</strong><br>` +
           `Öljylämpö maksaa <strong>${currentOilKwhCents.toFixed(2).replace('.', ',')} snt/kWh</strong>. ` +
@@ -792,109 +931,144 @@ function runSimulation() {
     const waterE = totalEnergy * 0.20;
     const heatE = totalEnergy * 0.80;
 
-    let ptr = 0;
     const useFullHourly = spotHourlyPrices.length > 8000;
     const tbody = document.getElementById('yearlyTableBody');
     tbody.innerHTML = "";
 
-    let sumSavings = 0, sumModernSavings = 0, sumOilSaved = 0, sumCo2 = 0, weightedYears = 0;
+    const yearlyStats = new Map();
+    const getOrCreateYear = (y) => {
+        if (!yearlyStats.has(y)) {
+            const mDays = daysInMonth(y);
+            yearlyStats.set(y, {
+                year: y,
+                totalYearHours: mDays.reduce((a, b) => a + b, 0) * 24,
+                mDays,
+                baselineCost: 0,
+                baselineLiters: 0,
+                newOilCost: 0,
+                newOilLiters: 0,
+                elecCostEur: 0,
+                spotSum: 0,
+                hoursCount: 0,
+                modernSavings: 0
+            });
+        }
+        return yearlyStats.get(y);
+    };
 
-    for (let year = 2021; year <= 2026; year++) {
-        const mDays = daysInMonth(year);
-        const totalYearHours = mDays.reduce((a, b) => a + b, 0) * 24;
-        const mOilPrices = oilData.monthly[String(year)] || Array(12).fill(customOil);
+    if (useFullHourly) {
+        const startMs = parseNaiveUtcMs(spotHourlyStart);
+        let cachedDateStr = "";
+        let cachedDateOilEur = customOil;
 
-        let yearBaselineCost = 0, yearBaselineLiters = 0;
-        let yearNewOilCost = 0, yearNewOilLiters = 0, yearElecCostEur = 0;
-        let yearSpotSum = 0, yearHoursCount = 0;
-        let yearModernSavings = 0;
+        for (let idx = 0; idx < spotHourlyPrices.length; idx++) {
+            const t = startMs + idx * 3600000;
+            const dt = new Date(t);
+            const year = dt.getUTCFullYear();
+            const m = dt.getUTCMonth();
+            const ys = getOrCreateYear(year);
+            const mHours = ys.mDays[m] * 24;
 
-        for (let m = 0; m < 12; m++) {
-            const mHours = mDays[m] * 24;
-            const monthOilEur = oilMode === 'historical' ? mOilPrices[m] : customOil;
-            const monthOilCentsPerKwh = (monthOilEur * 100) / (10 * eff);
-            const monthBreakEven = monthOilCentsPerKwh - pAdd;
-
-            let activeThresh = fixedThresh;
-            if (controlMode === 'dynamic') {
-                activeThresh = monthBreakEven;
-            } else if (controlMode === 'smart_fixed') {
-                activeThresh = Math.min(fixedThresh, monthBreakEven);
+            let hourOilEur = customOil;
+            if (oilMode === 'historical') {
+                const dStr = `${year}-${pad2(m + 1)}-${pad2(dt.getUTCDate())}`;
+                if (dStr !== cachedDateStr) {
+                    cachedDateStr = dStr;
+                    const nesteEur = getNesteOilPriceForDateStr(dStr);
+                    cachedDateOilEur = nesteEur !== null ? nesteEur : getStatOilPriceForYM(year, m);
+                }
+                hourOilEur = cachedDateOilEur;
             }
 
-            const ePerHour = (waterE / totalYearHours) + ((heatE * monthlyWeights[m]) / mHours);
+            const hourOilCentsPerKwh = (hourOilEur * 100) / (10 * eff);
+            const hourBreakEven = hourOilCentsPerKwh - pAdd;
+            const activeThresh = getEffectiveThreshold(controlMode, fixedThresh, hourBreakEven);
+
+            const ePerHour = (waterE / ys.totalYearHours) + ((heatE * monthlyWeights[m]) / mHours);
             const fromElec = Math.min(ePerHour, kwCap);
+            const spot = spotHourlyPrices[idx];
 
-            if (useFullHourly) {
-                if (ptr >= spotHourlyPrices.length) break;
-                for (let h = 0; h < mHours; h++) {
-                    if (ptr >= spotHourlyPrices.length) break;
-                    const spot = spotHourlyPrices[ptr++];
-                    yearSpotSum += spot;
-                    yearHoursCount++;
-                    const hourLiters = ePerHour / (10 * eff);
-                    yearBaselineLiters += hourLiters;
-                    yearBaselineCost += hourLiters * monthOilEur;
+            ys.spotSum += spot;
+            ys.hoursCount++;
+            const hourLiters = ePerHour / (10 * eff);
+            ys.baselineLiters += hourLiters;
+            ys.baselineCost += hourLiters * hourOilEur;
 
-                    if (spot <= activeThresh) {
-                        const eCost = (fromElec * (spot + pAdd)) / 100.0;
-                        yearElecCostEur += eCost;
-                        const remLiters = (ePerHour - fromElec) / (10 * eff);
-                        yearNewOilLiters += remLiters;
-                        yearNewOilCost += remLiters * monthOilEur;
-                    } else {
-                        yearNewOilLiters += hourLiters;
-                        yearNewOilCost += hourLiters * monthOilEur;
-                    }
-
-                    const modThresh = controlMode === 'dynamic' ? currentBreakEvenSpot : Math.min(fixedThresh, currentBreakEvenSpot);
-                    if (spot <= modThresh) {
-                        const modElecEur = (fromElec * (spot + pAdd)) / 100.0;
-                        const modSavedLiters = fromElec / (10 * eff);
-                        yearModernSavings += (modSavedLiters * currentOilRef) - modElecEur;
-                    }
-                }
+            if (spot <= activeThresh) {
+                ys.elecCostEur += (fromElec * (spot + pAdd)) / 100.0;
+                const remLiters = (ePerHour - fromElec) / (10 * eff);
+                ys.newOilLiters += remLiters;
+                ys.newOilCost += remLiters * hourOilEur;
             } else {
+                ys.newOilLiters += hourLiters;
+                ys.newOilCost += hourLiters * hourOilEur;
+            }
+
+            if (spot <= modThresh) {
+                const modElecEur = (fromElec * (spot + pAdd)) / 100.0;
+                const modSavedLiters = fromElec / (10 * eff);
+                ys.modernSavings += (modSavedLiters * currentOilRef) - modElecEur;
+            }
+        }
+    } else {
+        const fallbackYears = Object.keys(FALLBACK_SPOT).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+        for (const year of fallbackYears) {
+            const ys = getOrCreateYear(year);
+            for (let m = 0; m < 12; m++) {
                 const mEntry = FALLBACK_SPOT[String(year)] && FALLBACK_SPOT[String(year)][String(m + 1)];
                 if (!mEntry) continue;
+                const mHours = ys.mDays[m] * 24;
+                const monthOilEur = oilMode === 'historical' ? getStatOilPriceForYM(year, m) : customOil;
+                const monthOilCentsPerKwh = (monthOilEur * 100) / (10 * eff);
+                const monthBreakEven = monthOilCentsPerKwh - pAdd;
+                const activeThresh = getEffectiveThreshold(controlMode, fixedThresh, monthBreakEven);
+
+                const ePerHour = (waterE / ys.totalYearHours) + ((heatE * monthlyWeights[m]) / mHours);
+                const fromElec = Math.min(ePerHour, kwCap);
+
                 const { nTot, sTot, hAcc, sAcc } = evalBinnedMonth(mEntry, activeThresh);
-                yearSpotSum += sTot;
-                yearHoursCount += nTot;
+                ys.spotSum += sTot;
+                ys.hoursCount += nTot;
                 const totMonthLiters = (nTot * ePerHour) / (10 * eff);
-                yearBaselineLiters += totMonthLiters;
-                yearBaselineCost += totMonthLiters * monthOilEur;
+                ys.baselineLiters += totMonthLiters;
+                ys.baselineCost += totMonthLiters * monthOilEur;
 
-                yearElecCostEur += (fromElec * (sAcc + hAcc * pAdd)) / 100.0;
+                ys.elecCostEur += (fromElec * (sAcc + hAcc * pAdd)) / 100.0;
                 const remLiters = (hAcc * (ePerHour - fromElec) + (nTot - hAcc) * ePerHour) / (10 * eff);
-                yearNewOilLiters += remLiters;
-                yearNewOilCost += remLiters * monthOilEur;
+                ys.newOilLiters += remLiters;
+                ys.newOilCost += remLiters * monthOilEur;
 
-                const modThresh = controlMode === 'dynamic' ? currentBreakEvenSpot : Math.min(fixedThresh, currentBreakEvenSpot);
                 const modEval = evalBinnedMonth(mEntry, modThresh);
                 const modElecEur = (fromElec * (modEval.sAcc + modEval.hAcc * pAdd)) / 100.0;
                 const modSavedLiters = (modEval.hAcc * fromElec) / (10 * eff);
-                yearModernSavings += (modSavedLiters * currentOilRef) - modElecEur;
+                ys.modernSavings += (modSavedLiters * currentOilRef) - modElecEur;
             }
         }
+    }
 
-        if (yearHoursCount === 0 || yearBaselineLiters === 0) continue;
+    let sumSavings = 0, sumModernSavings = 0, sumOilSaved = 0, sumCo2 = 0, weightedYears = 0;
+    const sortedYears = Array.from(yearlyStats.keys()).sort((a, b) => a - b);
 
-        const oilSaved = yearBaselineLiters - yearNewOilLiters;
+    for (const year of sortedYears) {
+        const ys = yearlyStats.get(year);
+        if (ys.hoursCount === 0 || ys.baselineLiters === 0) continue;
+
+        const oilSaved = ys.baselineLiters - ys.newOilLiters;
         const co2SavedKg = oilSaved * CO2_PER_LITRE;
-        const savingsEur = yearBaselineCost - (yearNewOilCost + yearElecCostEur);
-        const avgSpot = yearSpotSum / yearHoursCount;
-        const weightedOilPrice = yearBaselineCost / yearBaselineLiters;
+        const savingsEur = ys.baselineCost - (ys.newOilCost + ys.elecCostEur);
+        const avgSpot = ys.spotSum / ys.hoursCount;
+        const weightedOilPrice = ys.baselineCost / ys.baselineLiters;
         const avgBreakEven = ((weightedOilPrice * 100) / (10 * eff)) - pAdd;
-        const elecSharePct = (oilSaved / yearBaselineLiters) * 100;
-        const energyYearWeight = yearBaselineLiters / qOil;
+        const elecSharePct = (oilSaved / ys.baselineLiters) * 100;
+        const energyYearWeight = ys.baselineLiters / qOil;
 
         sumSavings += savingsEur;
-        sumModernSavings += yearModernSavings;
+        sumModernSavings += ys.modernSavings;
         sumOilSaved += oilSaved;
         sumCo2 += co2SavedKg;
         weightedYears += energyYearWeight;
 
-        const yearLabel = yearHoursCount < totalYearHours * 0.9 ? `${year} (alkuvuosi)` : `${year}`;
+        const yearLabel = ys.hoursCount < ys.totalYearHours * 0.9 ? `${year} (alkuvuosi)` : `${year}`;
         tbody.innerHTML += `
             <tr>
                 <td><strong>${yearLabel}</strong></td>
@@ -912,10 +1086,11 @@ function runSimulation() {
         `;
     }
 
-    const avgAnnualSavingsPerHome = sumSavings / weightedYears;
-    const avgModernSavingsPerHome = sumModernSavings / weightedYears;
-    const avgAnnualOilSavedPerHome = sumOilSaved / weightedYears;
-    const avgAnnualCo2PerHome = sumCo2 / weightedYears;
+    const safeWeightedYears = weightedYears > 0 ? weightedYears : 1;
+    const avgAnnualSavingsPerHome = sumSavings / safeWeightedYears;
+    const avgModernSavingsPerHome = sumModernSavings / safeWeightedYears;
+    const avgAnnualOilSavedPerHome = sumOilSaved / safeWeightedYears;
+    const avgAnnualCo2PerHome = sumCo2 / safeWeightedYears;
 
     const scaledAnnualSavings = avgAnnualSavingsPerHome * scale;
     const scaledTotalSavings = sumSavings * scale;
@@ -924,23 +1099,35 @@ function runSimulation() {
     const scaledAnnualOilSaved = avgAnnualOilSavedPerHome * scale;
 
     const refSavingsForPayback = oilMode === 'historical' ? avgModernSavingsPerHome : avgAnnualSavingsPerHome;
-    const paybackMonths = refSavingsForPayback > 0 ? Math.max(1, (270 / refSavingsForPayback) * 12) : 0;
+    const paybackMonths = refSavingsForPayback > 0 ? Math.max(1, (270 / refSavingsForPayback) * 12) : null;
     const oilReplacedPct = (avgAnnualOilSavedPerHome / qOil) * 100;
 
     const co2PerCarAnnual = kmPerCar * CO2_ICE_VS_EV_PER_KM;
     const carsEquivalent = (avgAnnualCo2PerHome * scale) / co2PerCarAnnual;
 
     document.getElementById('kpiSavingsTitle').innerText = oilMode === 'historical'
-        ? "Historiallinen säästö (2021–2026 hinnoilla)"
+        ? `Historiallinen säästö (${yearRangeText} hinnoilla)`
         : `Vuosisäästö (${customOil.toFixed(2).replace('.', ',')} €/l öljyllä)`;
     document.getElementById('kpiAnnualSavings').innerText = Math.round(scaledAnnualSavings).toLocaleString('fi-FI') + " € / v";
     document.getElementById('kpiTotalSavingsSub').innerText = oilMode === 'historical'
-        ? `Kertymä 2021–2026: ${Math.round(scaledTotalSavings).toLocaleString('fi-FI')} € | Nykyöljyllä (${currentOilRef.toFixed(2).replace('.', ',')} €/l): ~${Math.round(scaledModernSavings).toLocaleString('fi-FI')} €/v`
+        ? `Kertymä ${yearRangeText}: ${Math.round(scaledTotalSavings).toLocaleString('fi-FI')} € | Nykyöljyllä (${currentOilRef.toFixed(2).replace('.', ',')} €/l): ~${Math.round(scaledModernSavings).toLocaleString('fi-FI')} €/v`
         : `Jakson kokonaissäästö (${scale.toLocaleString('fi-FI')} koti${scale > 1 ? 'a' : ''}): ${Math.round(scaledTotalSavings).toLocaleString('fi-FI')} €`;
 
-    document.getElementById('kpiPayback').innerText = paybackMonths < 12
-        ? `${paybackMonths.toFixed(1).replace('.', ',')} kk`
-        : `${(paybackMonths / 12).toFixed(1).replace('.', ',')} v`;
+    const kpiPaybackEl = document.getElementById('kpiPayback');
+    const compPaybackEl = document.getElementById('compHybridPayback');
+    if (paybackMonths === null) {
+        kpiPaybackEl.innerText = "Ei maksa takaisin";
+        compPaybackEl.innerText = "Ei maksa itseään takaisin";
+        compPaybackEl.style.color = "#dc2626";
+    } else {
+        kpiPaybackEl.innerText = paybackMonths < 12
+            ? `${paybackMonths.toFixed(1).replace('.', ',')} kk`
+            : `${(paybackMonths / 12).toFixed(1).replace('.', ',')} v`;
+        compPaybackEl.innerText = paybackMonths < 24
+            ? `${paybackMonths.toFixed(1).replace('.', ',')} kuukautta`
+            : `${(paybackMonths / 12).toFixed(1).replace('.', ',')} vuotta`;
+        compPaybackEl.style.color = "var(--accent-dark)";
+    }
     document.getElementById('kpiOilReplacedSub').innerText = `Korvaa öljyä keskim. ${oilReplacedPct.toFixed(0)} % vuodessa`;
     document.getElementById('kpiCars').innerText = (scale === 1 ? carsEquivalent.toFixed(1).replace('.', ',') : Math.round(carsEquivalent).toLocaleString('fi-FI')) + " autoa";
     document.getElementById('kpiCarsSub').innerText = `Vastaa ${(avgAnnualCo2PerHome / co2PerCarAnnual).toFixed(1).replace('.', ',')} sähköautoa / talous (${kmPerCar.toLocaleString('fi-FI')} km/v)`;
@@ -948,50 +1135,53 @@ function runSimulation() {
     document.getElementById('kpiLitersSub').innerText = `Säästetty polttoöljy: ${Math.round(scaledAnnualOilSaved).toLocaleString('fi-FI')} L / vuosi`;
 
     document.getElementById('compHybridShare').innerText = `${oilReplacedPct.toFixed(0)} %`;
-    document.getElementById('compHybridPayback').innerText = `${paybackMonths.toFixed(1).replace('.', ',')} kuukautta`;
 }
 
 // --- GRAAFIEN LASKENTA JA ADAPTIIVINEN ZOOMAUS ---
 function getBaseHourlyArray() {
+    if (cachedBaseHourly) return cachedBaseHourly;
     if (spotHourlyPrices.length > 8000) {
-        const startMs = new Date(spotHourlyStart).getTime();
-        return spotHourlyPrices.map((val, idx) => ({
+        const startMs = parseNaiveUtcMs(spotHourlyStart);
+        cachedBaseHourly = spotHourlyPrices.map((val, idx) => ({
             ms: startMs + idx * 3600000,
             val: val
         }));
+        return cachedBaseHourly;
     }
     const arr = [];
-    for (let y = 2021; y <= 2026; y++) {
+    const fallbackYears = Object.keys(FALLBACK_SPOT).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    for (const y of fallbackYears) {
         for (let m = 1; m <= 12; m++) {
             const entry = FALLBACK_SPOT[String(y)] && FALLBACK_SPOT[String(y)][String(m)];
             if (!entry) continue;
             const avg = entry[1] / entry[0];
-            const ms = new Date(y, m - 1, 15).getTime();
+            const ms = Date.UTC(y, m - 1, 15, 0, 0, 0);
             arr.push({ ms, val: Number(avg.toFixed(2)) });
         }
     }
-    return arr;
+    cachedBaseHourly = arr;
+    return cachedBaseHourly;
 }
 
 function aggregateSeries(mode, startMs, endMs) {
-    const eff = (parseFloat(document.getElementById('efficiency').value) || 85) / 100;
-    const pAdd = parseFloat(document.getElementById('elecExtras').value) || 8.68;
+    const eff = readNum('efficiency', 85, 1) / 100;
+    const pAdd = readNum('elecExtras', 8.68, 0);
     const toBreakEven = (eur) => eur !== null ? Number((((eur * 100) / (10 * eff)) - pAdd).toFixed(2)) : null;
 
     if (mode === '15m' && spot15mPrices.length > 0 && spot15mStart) {
-        const s15Ms = new Date(spot15mStart).getTime();
+        const s15Ms = parseNaiveUtcMs(spot15mStart);
         const e15Ms = s15Ms + (spot15mPrices.length - 1) * 900000;
-        if (endMs >= s15Ms && startMs <= e15Ms) {
+        if (startMs >= s15Ms - 3600000 && endMs <= e15Ms + 3600000 && endMs >= s15Ms && startMs <= e15Ms) {
             const pts = [];
-            const firstIdx = Math.max(0, Math.floor((startMs - s15Ms) / 900000));
-            const lastIdx = Math.min(spot15mPrices.length - 1, Math.ceil((endMs - s15Ms) / 900000));
+            const firstIdx = Math.max(0, Math.floor((startMs - s15Ms) / 900000) - 1);
+            const lastIdx = Math.min(spot15mPrices.length - 1, Math.ceil((endMs - s15Ms) / 900000) + 1);
             for (let i = firstIdx; i <= lastIdx; i++) {
                 const t = s15Ms + i * 900000;
-                const dt = new Date(t);
-                const statEur = getStatOilPriceForDate(dt);
-                const nesteEur = getNesteOilPriceForDate(dt);
+                const statEur = getStatOilPriceForUtcMs(t);
+                const nesteEur = getNesteOilPriceForUtcMs(t);
                 pts.push({
-                    timeStr: dt.toLocaleString('fi-FI', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+                    ms: t,
+                    timeStr: formatFiDateTimeUtc(t, false),
                     avg: spot15mPrices[i],
                     min: spot15mPrices[i],
                     max: spot15mPrices[i],
@@ -1006,14 +1196,24 @@ function aggregateSeries(mode, startMs, endMs) {
         }
     }
 
-    const base = getBaseHourlyArray().filter(p => p.ms >= startMs && p.ms <= endMs);
+    const padMs = mode === '1h' || mode === '15m'
+        ? 3600000
+        : mode === '1d'
+            ? 86400000
+            : mode === '1w'
+                ? 7 * 86400000
+                : 32 * 86400000;
+
+    const allBase = getBaseHourlyArray();
+    const base = allBase.filter(p => p.ms >= startMs - padMs && p.ms <= endMs + padMs);
+
     if (mode === '1h' || mode === '15m') {
         return base.map(p => {
-            const dt = new Date(p.ms);
-            const statEur = getStatOilPriceForDate(dt);
-            const nesteEur = getNesteOilPriceForDate(dt);
+            const statEur = getStatOilPriceForUtcMs(p.ms);
+            const nesteEur = getNesteOilPriceForUtcMs(p.ms);
             return {
-                timeStr: dt.toLocaleString('fi-FI', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }),
+                ms: p.ms,
+                timeStr: formatFiDateTimeUtc(p.ms, true),
                 avg: p.val,
                 min: p.val,
                 max: p.val,
@@ -1030,31 +1230,37 @@ function aggregateSeries(mode, startMs, endMs) {
     for (const p of base) {
         const dt = new Date(p.ms);
         let key = "";
+        let bucketMs = p.ms;
         if (mode === '1d') {
-            key = dt.toISOString().slice(0, 10);
+            key = formatIsoDateUtc(p.ms);
+            bucketMs = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate(), 12, 0, 0);
         } else if (mode === '1w') {
-            const d = new Date(dt);
-            const day = d.getDay() || 7;
-            d.setDate(d.getDate() - day + 1);
-            key = "Vko " + d.toISOString().slice(0, 10);
+            const day = dt.getUTCDay() || 7;
+            const monMs = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate() - day + 1, 0, 0, 0);
+            key = "Vko " + formatIsoDateUtc(monMs);
+            bucketMs = monMs + 3 * 86400000 + 12 * 3600000;
         } else {
-            key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+            key = formatMonthUtc(p.ms);
+            bucketMs = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), 15, 0, 0, 0);
         }
         if (!buckets.has(key)) {
-            buckets.set(key, { sum: 0, count: 0, min: p.val, max: p.val, dt: dt });
+            buckets.set(key, { sum: 0, count: 0, min: p.val, max: p.val, ms: bucketMs, refMs: p.ms });
         }
         const b = buckets.get(key);
         b.sum += p.val;
         b.count++;
         if (p.val < b.min) b.min = p.val;
         if (p.val > b.max) b.max = p.val;
+        b.refMs = p.ms;
     }
 
     const result = [];
     for (const [key, b] of buckets.entries()) {
-        const statEur = getStatOilPriceForDate(b.dt);
-        const nesteEur = getNesteOilPriceForDate(b.dt);
+        const oilLookupMs = mode === '1d' ? b.ms : b.refMs;
+        const statEur = getStatOilPriceForUtcMs(oilLookupMs);
+        const nesteEur = getNesteOilPriceForUtcMs(oilLookupMs);
         result.push({
+            ms: b.ms,
             timeStr: key,
             avg: Number((b.sum / b.count).toFixed(2)),
             min: Number(b.min.toFixed(2)),
@@ -1069,7 +1275,7 @@ function aggregateSeries(mode, startMs, endMs) {
     return result;
 }
 
-let fullTimelineBounds = { minMs: new Date("2021-01-01T00:00:00").getTime(), maxMs: new Date().getTime() };
+let fullTimelineBounds = { minMs: Date.UTC(2021, 0, 1, 0, 0, 0), maxMs: getNowNaiveUtcMs() };
 
 function updateTimelineBounds() {
     const base = getBaseHourlyArray();
@@ -1085,9 +1291,9 @@ function applyRangeDaysToZoom(days) {
         currentZoomStart = 0;
         currentZoomEnd = 100;
     } else {
-        const nowMs = Date.now();
+        const nowMs = getNowNaiveUtcMs();
         const endMs = Math.min(fullTimelineBounds.maxMs, nowMs + 86400000);
-        const startMs = endMs - (days * 86400000);
+        const startMs = Math.max(fullTimelineBounds.minMs, endMs - (days * 86400000));
         const totalSpan = fullTimelineBounds.maxMs - fullTimelineBounds.minMs;
         if (totalSpan > 0) {
             currentZoomStart = Math.max(0, Math.min(100, ((startMs - fullTimelineBounds.minMs) / totalSpan) * 100));
@@ -1104,157 +1310,297 @@ function chooseAutoResolution(spanDays) {
     return '1m';
 }
 
-function renderCharts() {
+function computeNiceAxisBounds(values) {
+    let minV = Infinity, maxV = -Infinity;
+    for (const v of values) {
+        if (v !== null && v !== undefined && Number.isFinite(v)) {
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+        }
+    }
+    if (!Number.isFinite(minV) || !Number.isFinite(maxV)) {
+        return { min: 0, max: 20, interval: 5 };
+    }
+    if (minV === maxV) {
+        minV -= 5;
+        maxV += 5;
+    }
+    const rawRange = maxV - minV;
+    const roughStep = rawRange / 6;
+    const pow10 = Math.pow(10, Math.floor(Math.log10(roughStep)));
+    const norm = roughStep / pow10;
+    let niceStep;
+    if (norm <= 1) niceStep = 1 * pow10;
+    else if (norm <= 2) niceStep = 2 * pow10;
+    else if (norm <= 2.5) niceStep = 2.5 * pow10;
+    else if (norm <= 5) niceStep = 5 * pow10;
+    else niceStep = 10 * pow10;
+
+    const niceMin = Number((Math.floor(minV / niceStep) * niceStep).toFixed(6));
+    const niceMax = Number((Math.ceil(maxV / niceStep) * niceStep).toFixed(6));
+    return { min: niceMin, max: niceMax, interval: Number(niceStep.toFixed(6)) };
+}
+
+function handleChartDataZoom() {
+    if (isProgrammaticZoom || !priceChart) return;
+    const opt = priceChart.getOption();
+    const dz = opt && opt.dataZoom && opt.dataZoom[0];
+    if (!dz) return;
+
+    const totalSpanMs = fullTimelineBounds.maxMs - fullTimelineBounds.minMs;
+    if (totalSpanMs <= 0) return;
+
+    let zStartMs, zEndMs;
+    if (Number.isFinite(dz.startValue) && Number.isFinite(dz.endValue)) {
+        zStartMs = dz.startValue;
+        zEndMs = dz.endValue;
+    } else if (Number.isFinite(dz.start) && Number.isFinite(dz.end)) {
+        zStartMs = fullTimelineBounds.minMs + (totalSpanMs * dz.start) / 100.0;
+        zEndMs = fullTimelineBounds.minMs + (totalSpanMs * dz.end) / 100.0;
+    } else {
+        return;
+    }
+
+    const minWindowMs = 6 * 3600000;
+    if (zEndMs - zStartMs < minWindowMs) {
+        const mid = (zStartMs + zEndMs) / 2;
+        zStartMs = mid - minWindowMs / 2;
+        zEndMs = mid + minWindowMs / 2;
+    }
+
+    zStartMs = Math.max(fullTimelineBounds.minMs, Math.min(fullTimelineBounds.maxMs - minWindowMs, zStartMs));
+    zEndMs = Math.min(fullTimelineBounds.maxMs, Math.max(zStartMs + minWindowMs, zEndMs));
+
+    currentZoomStart = ((zStartMs - fullTimelineBounds.minMs) / totalSpanMs) * 100.0;
+    currentZoomEnd = ((zEndMs - fullTimelineBounds.minMs) / totalSpanMs) * 100.0;
+
+    document.querySelectorAll('#rangeBtnGroup .btn-chip').forEach(b => b.classList.remove('active'));
+
+    if (zoomDebounceTimer) clearTimeout(zoomDebounceTimer);
+    zoomDebounceTimer = setTimeout(() => {
+        renderCharts({ fromZoom: true });
+    }, 120);
+}
+
+function renderCharts({ fromZoom = false } = {}) {
     updateTimelineBounds();
-    const eff = (parseFloat(document.getElementById('efficiency').value) || 85) / 100;
-    const pAdd = parseFloat(document.getElementById('elecExtras').value) || 8.68;
+    const eff = readNum('efficiency', 85, 1) / 100;
+    const pAdd = readNum('elecExtras', 8.68, 0);
 
     const totalSpanMs = fullTimelineBounds.maxMs - fullTimelineBounds.minMs;
     const viewStartMs = fullTimelineBounds.minMs + (totalSpanMs * currentZoomStart) / 100.0;
     const viewEndMs = fullTimelineBounds.minMs + (totalSpanMs * currentZoomEnd) / 100.0;
-    const spanDays = Math.max(0.5, (viewEndMs - viewStartMs) / 86400000);
+    const spanDays = Math.max(0.25, (viewEndMs - viewStartMs) / 86400000);
 
     const requestedRes = selectedChartRes === 'auto' ? chooseAutoResolution(spanDays) : selectedChartRes;
     const dataPts = aggregateSeries(requestedRes, viewStartMs, viewEndMs);
     const actualRes = (dataPts.length > 0 && dataPts[0].actualRes) ? dataPts[0].actualRes : requestedRes;
 
+    const visiblePts = dataPts.filter(p => p.ms >= viewStartMs && p.ms <= viewEndMs);
+    const countPts = visiblePts.length > 0 ? visiblePts.length : dataPts.length;
+
     const resNames = {
-        '15m': `15 min varttihinnat (${dataPts.length} pistettä)`,
-        '1h': `1 h tuntihinnat (${dataPts.length} tuntia)`,
-        '1d': `Päivätaso + Min/Max (${dataPts.length} pv)`,
-        '1w': `Viikkotaso + Min/Max (${dataPts.length} vko)`,
-        '1m': `Kuukausitaso + Min/Max (${dataPts.length} kk)`
+        '15m': `15 min varttihinnat (${countPts} pistettä)`,
+        '1h': `1 h tuntihinnat (${countPts} tuntia)`,
+        '1d': `Päivätaso + Min/Max (${countPts} pv)`,
+        '1w': `Viikkotaso + Min/Max (${countPts} vko)`,
+        '1m': `Kuukausitaso + Min/Max (${countPts} kk)`
     };
     document.getElementById('activeResBadge').innerText = `Näytetään: ${resNames[actualRes] || actualRes}`;
 
-    const xLabels = dataPts.map(p => p.timeStr);
-    const avgVals = dataPts.map(p => p.avg);
-    const minVals = dataPts.map(p => p.min);
-    const spreadVals = dataPts.map(p => Number((p.max - p.min).toFixed(2)));
-    const statBreakVals = dataPts.map(p => p.statBreakEven);
-    const nesteBreakVals = dataPts.map(p => p.nesteBreakEven);
+    const showBand = (actualRes === '1d' || actualRes === '1w' || actualRes === '1m');
+
+    const avgSeries = dataPts.map(p => [p.ms, p.avg]);
+    const minSeries = dataPts.map(p => [p.ms, p.min]);
+    const spreadSeries = dataPts.map(p => [p.ms, Number((p.max - p.min).toFixed(2))]);
+    const statBreakSeries = dataPts.map(p => [p.ms, p.statBreakEven]);
+    const nesteBreakSeries = dataPts.map(p => [p.ms, p.nesteBreakEven]);
+
+    const boundsSource = visiblePts.length > 0 ? visiblePts : dataPts;
+    const visibleYValues = [];
+    for (const p of boundsSource) {
+        if (legendSelected['Spot-hinta (snt/kWh)'] !== false) visibleYValues.push(p.avg);
+        if (showBand && legendSelected['Min–Max vaihteluväli'] !== false) {
+            visibleYValues.push(p.min, p.max);
+        }
+        if (legendSelected['Neste 21260 kannattavuusraja'] !== false && p.nesteBreakEven !== null) {
+            visibleYValues.push(p.nesteBreakEven);
+        }
+        if (legendSelected['Tilastokeskus kannattavuusraja'] !== false && p.statBreakEven !== null) {
+            visibleYValues.push(p.statBreakEven);
+        }
+    }
+    const yBounds = computeNiceAxisBounds(visibleYValues);
 
     if (!priceChart) {
         priceChart = echarts.init(document.getElementById('priceChartContainer'));
+        priceChart.on('datazoom', handleChartDataZoom);
+        priceChart.on('legendselectchanged', (params) => {
+            if (params && params.selected) {
+                legendSelected = { ...legendSelected, ...params.selected };
+                renderCharts({ fromZoom: true });
+            }
+        });
     }
 
-    const showBand = (actualRes === '1d' || actualRes === '1w' || actualRes === '1m');
-
-    priceChart.setOption({
-        tooltip: {
-            trigger: 'axis',
-            formatter: function (params) {
-                const idx = params[0].dataIndex;
-                const pt = dataPts[idx];
-                if (!pt) return '';
-                let html = `<strong>${pt.timeStr}</strong><br/>`;
-                html += `⚡ Spot-hinta: <strong>${pt.avg.toFixed(2)} snt/kWh</strong><br/>`;
-                if (showBand) {
-                    html += `↕️ Vaihteluväli (tunnit/vartit): <strong>${pt.min.toFixed(2)} … ${pt.max.toFixed(2)} snt/kWh</strong><br/>`;
+    isProgrammaticZoom = true;
+    try {
+        priceChart.setOption({
+            useUTC: true,
+            animation: !fromZoom,
+            animationDuration: fromZoom ? 0 : 250,
+            tooltip: {
+                trigger: 'axis',
+                formatter: function (params) {
+                    if (!params || params.length === 0) return '';
+                    const p0 = params.find(p => p.seriesName !== 'OilScaleHelper' && p.seriesName !== 'MinBase') || params[0];
+                    const pt = p0 ? dataPts[p0.dataIndex] : null;
+                    if (!pt) return '';
+                    let html = `<strong>${pt.timeStr}</strong><br/>`;
+                    html += `⚡ Spot-hinta: <strong>${pt.avg.toFixed(2).replace('.', ',')} snt/kWh</strong><br/>`;
+                    if (showBand) {
+                        html += `↕️ Vaihteluväli (tunnit/vartit): <strong>${pt.min.toFixed(2).replace('.', ',')} … ${pt.max.toFixed(2).replace('.', ',')} snt/kWh</strong><br/>`;
+                    }
+                    if (pt.nesteBreakEven !== null && pt.nesteEur !== null) {
+                        html += `🟧 Neste 21260 raja: <strong>${pt.nesteBreakEven.toFixed(2).replace('.', ',')} snt/kWh</strong> (Öljy <strong>${pt.nesteEur.toFixed(4).replace('.', ',')} €/l</strong>)<br/>`;
+                    }
+                    if (pt.statBreakEven !== null && pt.statEur !== null) {
+                        html += `🟪 Tilastokeskus raja: <strong>${pt.statBreakEven.toFixed(2).replace('.', ',')} snt/kWh</strong> (Öljy <strong>${pt.statEur.toFixed(2).replace('.', ',')} €/l</strong>)`;
+                    }
+                    return html;
                 }
-                if (pt.nesteBreakEven !== null && pt.nesteEur !== null) {
-                    html += `🟧 Neste 21260 raja: <strong>${pt.nesteBreakEven.toFixed(2)} snt/kWh</strong> (Öljy <strong>${pt.nesteEur.toFixed(4)} €/l</strong>)<br/>`;
-                }
-                if (pt.statBreakEven !== null && pt.statEur !== null) {
-                    html += `🟪 Tilastokeskus raja: <strong>${pt.statBreakEven.toFixed(2)} snt/kWh</strong> (Öljy <strong>${pt.statEur.toFixed(2)} €/l</strong>)`;
-                }
-                return html;
-            }
-        },
-        legend: {
-            data: [
-                'Spot-hinta (snt/kWh)',
-                'Neste 21260 kannattavuusraja',
-                'Tilastokeskus kannattavuusraja',
-                'Min–Max vaihteluväli'
-            ],
-            top: 0
-        },
-        grid: { left: 60, right: 90, top: 45, bottom: 75 },
-        dataZoom: [
-            { type: 'inside', start: 0, end: 100 },
-            { type: 'slider', start: 0, end: 100, bottom: 12, height: 26 }
-        ],
-        xAxis: { type: 'category', data: xLabels, boundaryGap: false },
-        yAxis: [
-            {
-                type: 'value',
-                name: 'Spot & Raja (snt/kWh)',
-                axisLabel: { formatter: '{value} snt' }
             },
-            {
-                type: 'value',
-                name: 'Vastaava öljynhinta (€/l)',
-                position: 'right',
-                alignTicks: true,
-                axisLabel: {
-                    formatter: function (val) {
-                        const oilEur = ((val + pAdd) * 10 * eff) / 100.0;
-                        return oilEur.toFixed(2) + ' €/l';
+            legend: {
+                data: [
+                    'Spot-hinta (snt/kWh)',
+                    'Neste 21260 kannattavuusraja',
+                    'Tilastokeskus kannattavuusraja',
+                    'Min–Max vaihteluväli'
+                ],
+                selected: legendSelected,
+                top: 0
+            },
+            grid: { left: 65, right: 95, top: 45, bottom: 75 },
+            dataZoom: [
+                {
+                    id: 'dz-inside',
+                    type: 'inside',
+                    xAxisIndex: 0,
+                    startValue: viewStartMs,
+                    endValue: viewEndMs,
+                    filterMode: 'none',
+                    zoomOnMouseWheel: true,
+                    moveOnMouseMove: true
+                },
+                {
+                    id: 'dz-slider',
+                    type: 'slider',
+                    xAxisIndex: 0,
+                    startValue: viewStartMs,
+                    endValue: viewEndMs,
+                    filterMode: 'none',
+                    showDataShadow: false,
+                    bottom: 12,
+                    height: 26
+                }
+            ],
+            xAxis: {
+                type: 'time',
+                min: fullTimelineBounds.minMs,
+                max: fullTimelineBounds.maxMs,
+                boundaryGap: false
+            },
+            yAxis: [
+                {
+                    type: 'value',
+                    name: 'Spot & Raja (snt/kWh)',
+                    min: yBounds.min,
+                    max: yBounds.max,
+                    interval: yBounds.interval,
+                    axisLabel: { formatter: '{value} snt' }
+                },
+                {
+                    type: 'value',
+                    name: 'Vastaava öljynhinta (€/l)',
+                    position: 'right',
+                    show: true,
+                    min: yBounds.min,
+                    max: yBounds.max,
+                    interval: yBounds.interval,
+                    splitLine: { show: false },
+                    axisLabel: {
+                        formatter: function (val) {
+                            const oilEur = ((val + pAdd) * 10 * eff) / 100.0;
+                            return oilEur.toFixed(2).replace('.', ',') + ' €/l';
+                        }
                     }
                 }
-            }
-        ],
-        series: [
-            {
-                name: 'MinBase',
-                type: 'line',
-                data: showBand ? minVals : [],
-                lineStyle: { opacity: 0 },
-                stack: 'range-band',
-                symbol: 'none',
-                silent: true
-            },
-            {
-                name: 'Min–Max vaihteluväli',
-                type: 'line',
-                data: showBand ? spreadVals : [],
-                lineStyle: { opacity: 0 },
-                areaStyle: { color: 'rgba(0, 196, 154, 0.22)' },
-                stack: 'range-band',
-                symbol: 'none',
-                silent: true
-            },
-            {
-                name: 'Spot-hinta (snt/kWh)',
-                type: 'line',
-                step: (actualRes === '15m' || actualRes === '1h') ? 'end' : false,
-                data: avgVals,
-                smooth: false,
-                showSymbol: dataPts.length <= 48,
-                lineStyle: { width: 2, color: '#00205b' },
-                itemStyle: { color: '#00205b' }
-            },
-            {
-                name: 'Neste 21260 kannattavuusraja',
-                type: 'line',
-                data: nesteBreakVals,
-                smooth: false,
-                showSymbol: dataPts.length <= 60,
-                lineStyle: { width: 3, color: '#e67e22' },
-                itemStyle: { color: '#e67e22' }
-            },
-            {
-                name: 'Tilastokeskus kannattavuusraja',
-                type: 'line',
-                data: statBreakVals,
-                smooth: true,
-                showSymbol: false,
-                lineStyle: { width: 2, type: 'dashed', color: '#8b5cf6' },
-                itemStyle: { color: '#8b5cf6' }
-            },
-            {
-                name: 'OilScaleHelper',
-                type: 'line',
-                yAxisIndex: 1,
-                data: avgVals,
-                lineStyle: { opacity: 0 },
-                symbol: 'none',
-                silent: true,
-                tooltip: { show: false }
-            }
-        ]
-    }, true);
+            ],
+            series: [
+                {
+                    name: 'MinBase',
+                    type: 'line',
+                    data: showBand ? minSeries : [],
+                    lineStyle: { opacity: 0 },
+                    stack: 'range-band',
+                    stackStrategy: 'all',
+                    symbol: 'none',
+                    silent: true
+                },
+                {
+                    name: 'Min–Max vaihteluväli',
+                    type: 'line',
+                    data: showBand ? spreadSeries : [],
+                    lineStyle: { opacity: 0 },
+                    areaStyle: { color: 'rgba(0, 196, 154, 0.22)' },
+                    stack: 'range-band',
+                    stackStrategy: 'all',
+                    symbol: 'none',
+                    silent: true
+                },
+                {
+                    name: 'Spot-hinta (snt/kWh)',
+                    type: 'line',
+                    step: (actualRes === '15m' || actualRes === '1h') ? 'end' : false,
+                    data: avgSeries,
+                    smooth: false,
+                    showSymbol: countPts <= 48,
+                    lineStyle: { width: 2, color: '#00205b' },
+                    itemStyle: { color: '#00205b' }
+                },
+                {
+                    name: 'Neste 21260 kannattavuusraja',
+                    type: 'line',
+                    data: nesteBreakSeries,
+                    smooth: false,
+                    showSymbol: countPts <= 60,
+                    lineStyle: { width: 3, color: '#e67e22' },
+                    itemStyle: { color: '#e67e22' }
+                },
+                {
+                    name: 'Tilastokeskus kannattavuusraja',
+                    type: 'line',
+                    data: statBreakSeries,
+                    smooth: true,
+                    showSymbol: false,
+                    lineStyle: { width: 2, type: 'dashed', color: '#8b5cf6' },
+                    itemStyle: { color: '#8b5cf6' }
+                },
+                {
+                    name: 'OilScaleHelper',
+                    type: 'line',
+                    yAxisIndex: 1,
+                    data: [[viewStartMs, yBounds.min], [viewEndMs, yBounds.max]],
+                    lineStyle: { opacity: 0 },
+                    symbol: 'none',
+                    silent: true,
+                    tooltip: { show: false }
+                }
+            ]
+        }, true);
+    } finally {
+        isProgrammaticZoom = false;
+    }
 }
 
 function setChartRange(days, btn) {
@@ -1275,17 +1621,17 @@ function setChartRes(res, btn) {
     selectedChartRes = res;
     document.querySelectorAll('#resBtnGroup .btn-chip').forEach(b => b.classList.remove('active'));
     if (btn) btn.classList.add('active');
-    renderCharts();
+    renderCharts({ fromZoom: true });
 }
 
 document.querySelectorAll('input, select').forEach(el => {
     el.addEventListener('input', () => {
         runSimulation();
-        if (document.getElementById('tab-charts').classList.contains('active')) renderCharts();
+        if (document.getElementById('tab-charts').classList.contains('active')) renderCharts({ fromZoom: true });
     });
     el.addEventListener('change', () => {
         runSimulation();
-        if (document.getElementById('tab-charts').classList.contains('active')) renderCharts();
+        if (document.getElementById('tab-charts').classList.contains('active')) renderCharts({ fromZoom: true });
     });
 });
 
