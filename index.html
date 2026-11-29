@@ -1578,6 +1578,23 @@ function summarizeDaySlots(slots, breakEven) {
     };
 }
 
+function formatStreakUntil(endMs, flipped, tomorrowStartMs) {
+    const dayAfterStartMs = tomorrowStartMs + 86400000;
+    const prefix = flipped ? '' : 'vähintään ';
+    if (endMs === tomorrowStartMs) {
+        return `${prefix}tänään klo 24:00 asti`;
+    }
+    if (endMs >= dayAfterStartMs) {
+        return `${prefix}huomenna klo 24:00 asti`;
+    }
+    const dt = new Date(endMs);
+    const hm = `${pad2(dt.getUTCHours())}:${pad2(dt.getUTCMinutes())}`;
+    if (endMs > tomorrowStartMs) {
+        return `${prefix}huomenna klo ${hm} asti`;
+    }
+    return `${prefix}klo ${hm} asti`;
+}
+
 function updateLiveStatusCard(currentOilRef, currentBreakEvenSpot) {
     const card = document.getElementById('liveStatusCard');
     const badge = document.getElementById('liveNowBadge');
@@ -1617,19 +1634,36 @@ function updateLiveStatusCard(currentOilRef, currentBreakEvenSpot) {
         const diff = currentBreakEvenSpot - curSlot.val;
         const elecCheaper = diff >= 0;
 
+        // Selvitä yhtäjaksoisen jakson kesto eteenpäin (tänään + huomenna)
+        const futureData = getLivePriceSlots(curSlot.ms, tomorrowEndMs);
+        let streakEndMs = curSlot.ms + futureData.stepMs;
+        let flipped = false;
+        for (const s of futureData.slots) {
+            if (s.ms < curSlot.ms) continue;
+            if (s.ms > streakEndMs) break;
+            const slotElecCheaper = s.val <= currentBreakEvenSpot;
+            if (slotElecCheaper !== elecCheaper) {
+                streakEndMs = s.ms;
+                flipped = true;
+                break;
+            }
+            streakEndMs = s.ms + futureData.stepMs;
+        }
+        const untilLabel = formatStreakUntil(streakEndMs, flipped, tomorrowStartMs);
+
         card.classList.remove('oil-cheaper', 'neutral');
         badge.classList.remove('elec', 'oil', 'neutral');
         if (elecCheaper) {
             badge.classList.add('elec');
-            badge.innerText = `⚡ Sähkö kannattaa nyt (${timeWindow})`;
+            badge.innerText = `⚡ Sähkö kannattaa nyt – ${untilLabel}`;
             headline.innerText = `Spot ${curSlot.val.toFixed(2).replace('.', ',')} snt/kWh < öljyn raja ${currentBreakEvenSpot.toFixed(1).replace('.', ',')} snt/kWh`;
-            sub.innerText = `Sähkövastus säästää nyt ~${diff.toFixed(1).replace('.', ',')} snt/kWh (öljy ${currentOilRef.toFixed(2).replace('.', ',')} €/l).`;
+            sub.innerText = `Jakso ${timeWindow}: sähkövastus säästää ~${diff.toFixed(1).replace('.', ',')} snt/kWh (öljy ${currentOilRef.toFixed(2).replace('.', ',')} €/l).`;
         } else {
             card.classList.add('oil-cheaper');
             badge.classList.add('oil');
-            badge.innerText = `🛢️ Öljy kannattaa nyt (${timeWindow})`;
+            badge.innerText = `🛢️ Öljy kannattaa nyt – ${untilLabel}`;
             headline.innerText = `Spot ${curSlot.val.toFixed(2).replace('.', ',')} snt/kWh > öljyn raja ${currentBreakEvenSpot.toFixed(1).replace('.', ',')} snt/kWh`;
-            sub.innerText = `Öljy on nyt ~${Math.abs(diff).toFixed(1).replace('.', ',')} snt/kWh sähköä halvempaa (öljy ${currentOilRef.toFixed(2).replace('.', ',')} €/l).`;
+            sub.innerText = `Jakso ${timeWindow}: öljy on ~${Math.abs(diff).toFixed(1).replace('.', ',')} snt/kWh sähköä halvempaa (öljy ${currentOilRef.toFixed(2).replace('.', ',')} €/l).`;
         }
     } else {
         card.classList.remove('oil-cheaper');
