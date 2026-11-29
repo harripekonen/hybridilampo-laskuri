@@ -2,9 +2,17 @@ name: Päivitä sähkön ja Nesteen polttoöljyn hinnat
 
 on:
   schedule:
-    # Ajetaan klo 12:15 UTC ja 13:15 UTC (klo 15:15 Suomen aikaa)
-    - cron: '15 12,13 * * *'
+    # 11:15, 12:15 ja 13:15 UTC kattavat klo 14:15 ja 15:15 Suomen aikaa
+    # sekä kesäajassa (UTC+3) että talviajassa (UTC+2). Alla oleva aikaportti
+    # varmistaa, että ajo suoritetaan vain klo 14 tai 15 Suomen aikaa.
+    - cron: '15 11,12,13 * * *'
   workflow_dispatch:
+    inputs:
+      backfill_15m:
+        description: 'Hae viimeisen 365 vrk todelliset 15 min hinnat (kertaluonteinen täydennys)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -13,18 +21,39 @@ jobs:
   update-data:
     runs-on: ubuntu-latest
     steps:
+      - name: Check Finnish time window (14:xx–15:xx)
+        id: window
+        run: |
+          FIN_HOUR=$(TZ=Europe/Helsinki date +%H)
+          echo "Suomen aika: $(TZ=Europe/Helsinki date '+%Y-%m-%d %H:%M %Z') (tunti: $FIN_HOUR)"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$FIN_HOUR" = "14" ] || [ "$FIN_HOUR" = "15" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "Ohitetaan ajo: Suomen aika ei ole 14:xx–15:xx."
+          fi
+
       - name: Checkout repository
+        if: steps.window.outputs.should_run == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.window.outputs.should_run == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Run price update script
-        run: python paivita_hinnat.py
+      - name: Run price update and validation script
+        if: steps.window.outputs.should_run == 'true'
+        run: |
+          if [ "${{ inputs.backfill_15m }}" = "true" ]; then
+            python paivita_hinnat.py --backfill-15m
+          else
+            python paivita_hinnat.py
+          fi
 
       - name: Commit and push updated JSON files
+        if: steps.window.outputs.should_run == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
