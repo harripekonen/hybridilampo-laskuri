@@ -220,6 +220,16 @@
             input[type="range"] { height: 34px; }
             .data-table { font-size: 0.82rem; min-width: 580px; }
             .data-table th, .data-table td { padding: 8px 9px; }
+            .yearly-table th, .yearly-table td { white-space: nowrap; }
+            .yearly-table th:first-child,
+            .yearly-table td:first-child {
+                position: sticky;
+                left: 0;
+                z-index: 2;
+                box-shadow: 2px 0 6px rgba(0, 0, 0, 0.06);
+            }
+            .yearly-table td:first-child { background: var(--card); }
+            .yearly-table tr:hover td:first-child { background: #f8fafc; }
             .scroll-hint { display: block; }
             .chart-controls { padding: 12px; gap: 12px; }
             .btn-chip { padding: 7px 10px; font-size: 0.8rem; min-height: 36px; }
@@ -271,6 +281,8 @@
             accent-color: var(--primary);
         }
         .hint { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+        .hint a { color: var(--primary); font-weight: 600; text-decoration: none; }
+        .hint a:hover { text-decoration: underline; }
         .breakeven-pill {
             background: #ecfdf5;
             border: 1px solid #a7f3d0;
@@ -606,6 +618,10 @@
 
                 <label>Öljykattilan hyötysuhde (%)</label>
                 <input type="number" id="efficiency" value="85" min="65" max="98" step="1">
+                <div class="hint">
+                    Tyypillinen vuosihyötysuhde: 70–80 % (vanhat/kaksoiskattilat), 80–85 % (1990–2000-luku), 88–92 % (uudet).
+                    Vertailutietoa: <a href="https://www.motiva.fi/tietopankki/pientalon-kaasu-tai-oljylammitys/" target="_blank" rel="noopener">Motiva – Pientalon öljylämmitys</a>.
+                </div>
 
                 <label>Auton keskim. ajosuorite (km/v)</label>
                 <input type="number" id="kmPerCar" value="13200" step="200">
@@ -622,19 +638,19 @@
                         Taulukossa kukin kuukausi on laskettu kyseisen ajankohdan todellisella pörssisähkön tuntihinnalla ja valitulla öljyn hintamallilla.
                     </p>
 
-                    <div class="scroll-hint">← Vieritä taulukkoa sivusuunnassa →</div>
+                    <div class="scroll-hint">← Vieritä taulukkoa sivusuunnassa nähdäksesi keskihinnat →</div>
                     <div class="table-scroll">
-                        <table class="data-table">
+                        <table class="data-table yearly-table">
                             <thead>
                                 <tr>
                                     <th>Vuosi</th>
+                                    <th>Säästö (€)</th>
+                                    <th>Öljyä säästetty</th>
+                                    <th>Sähkön osuus</th>
+                                    <th>CO₂-vähennys</th>
                                     <th>Öljyn hinta</th>
                                     <th>Spot-keskiarvo</th>
                                     <th>Kannattavuusraja</th>
-                                    <th>Sähkön osuus</th>
-                                    <th>Öljyä säästetty</th>
-                                    <th>CO₂-vähennys</th>
-                                    <th>Säästö (€)</th>
                                 </tr>
                             </thead>
                             <tbody id="yearlyTableBody"></tbody>
@@ -1435,16 +1451,16 @@ function runSimulation() {
         tbody.innerHTML += `
             <tr>
                 <td><strong>${yearLabel}</strong></td>
-                <td>${weightedOilPrice.toFixed(2).replace('.', ',')} €/l</td>
-                <td>${avgSpot.toFixed(2).replace('.', ',')} snt</td>
-                <td>${avgBreakEven.toFixed(1).replace('.', ',')} snt</td>
+                <td><strong style="color:${savingsEur >= 0 ? 'var(--primary)' : '#dc2626'};">${Math.round(savingsEur * scale).toLocaleString('fi-FI')} €</strong></td>
+                <td>${Math.round(oilSaved * scale).toLocaleString('fi-FI')} L</td>
                 <td>
                     ${elecSharePct.toFixed(0)} %
                     <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(100, Math.max(0, elecSharePct))}%"></div></div>
                 </td>
-                <td>${Math.round(oilSaved * scale).toLocaleString('fi-FI')} L</td>
                 <td>${Math.round(co2SavedKg * scale).toLocaleString('fi-FI')} kg</td>
-                <td><strong style="color:${savingsEur >= 0 ? 'var(--primary)' : '#dc2626'};">${Math.round(savingsEur * scale).toLocaleString('fi-FI')} €</strong></td>
+                <td>${weightedOilPrice.toFixed(2).replace('.', ',')} €/l</td>
+                <td>${avgSpot.toFixed(2).replace('.', ',')} snt</td>
+                <td>${avgBreakEven.toFixed(1).replace('.', ',')} snt</td>
             </tr>
         `;
     }
