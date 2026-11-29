@@ -398,6 +398,99 @@
             display: inline-block;
             margin-right: 8px;
         }
+        .live-status-card {
+            background: var(--card);
+            border-radius: 14px;
+            padding: 18px 22px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+            margin-bottom: 18px;
+            border-left: 6px solid var(--accent);
+            display: grid;
+            grid-template-columns: 1.35fr 1fr 1fr auto;
+            gap: 16px;
+            align-items: center;
+        }
+        .live-status-card.oil-cheaper { border-left-color: var(--warning); }
+        .live-status-card.neutral { border-left-color: var(--primary); }
+        .live-now-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 800;
+            letter-spacing: 0.3px;
+            margin-bottom: 6px;
+        }
+        .live-now-badge.elec { background: #dcfce7; color: #166534; }
+        .live-now-badge.oil { background: #ffedd5; color: #9a3412; }
+        .live-now-badge.neutral { background: #e2e8f0; color: #334155; }
+        .live-now-headline {
+            font-size: 1.05rem;
+            font-weight: 800;
+            color: var(--primary);
+            line-height: 1.3;
+        }
+        .live-now-sub {
+            font-size: 0.82rem;
+            color: var(--muted);
+            margin-top: 2px;
+        }
+        .live-day-box {
+            background: #f8fafc;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+        }
+        .live-day-title {
+            font-size: 0.74rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-weight: 700;
+            color: var(--muted);
+        }
+        .live-day-val {
+            font-size: 1.02rem;
+            font-weight: 800;
+            color: var(--primary);
+            margin-top: 2px;
+        }
+        .live-day-sub {
+            font-size: 0.78rem;
+            color: var(--muted);
+            margin-top: 2px;
+        }
+        .live-cta-btn {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 11px 16px;
+            border-radius: 10px;
+            font-size: 0.86rem;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background 0.15s;
+        }
+        .live-cta-btn:hover { background: var(--primary-light); }
+        @media (max-width: 960px) {
+            .live-status-card {
+                grid-template-columns: 1fr 1fr;
+                gap: 12px;
+            }
+            .live-now-col { grid-column: 1 / -1; }
+            .live-cta-btn { grid-column: 1 / -1; width: 100%; }
+        }
+        @media (max-width: 768px) {
+            .live-status-card { padding: 14px; margin-bottom: 14px; }
+            .live-now-headline { font-size: 0.98rem; }
+            .live-day-val { font-size: 0.94rem; }
+            .live-cta-btn { min-height: 42px; }
+        }
+        @media (max-width: 380px) {
+            .live-status-card { grid-template-columns: 1fr; }
+        }
     </style>
 </head>
 <body>
@@ -412,14 +505,33 @@
             <div class="status-badge" id="dataStatusBadge">✅ Valmis (2021–2026 data ladattu)</div>
         </div>
         <div class="nav-tabs">
-            <button class="nav-tab active" onclick="switchTab('calc', this)">📊 Säästölaskuri & Konkretia</button>
-            <button class="nav-tab" onclick="switchTab('charts', this)">📈 Hintagraafit & 15 min Zoom</button>
-            <button class="nav-tab" onclick="switchTab('guide', this)">📖 Toteutusopas & Periaate</button>
+            <button class="nav-tab active" id="navTab-calc" onclick="switchTab('calc', this)">📊 Säästölaskuri & Konkretia</button>
+            <button class="nav-tab" id="navTab-charts" onclick="switchTab('charts', this)">📈 Hintagraafit & 15 min Zoom</button>
+            <button class="nav-tab" id="navTab-guide" onclick="switchTab('guide', this)">📖 Toteutusopas & Periaate</button>
         </div>
     </div>
 
     <!-- SIVU 1: SÄÄSTÖLASKURI -->
     <div id="tab-calc" class="tab-view active">
+        <div class="live-status-card neutral" id="liveStatusCard">
+            <div class="live-now-col">
+                <div class="live-now-badge neutral" id="liveNowBadge">⏳ Ladataan live-tilannetta...</div>
+                <div class="live-now-headline" id="liveNowHeadline">Päivitetään tämän hetken spot- ja öljyvertailua</div>
+                <div class="live-now-sub" id="liveNowSub">Vertaa pörssisähköä suoraan valittuun öljynhintaasi</div>
+            </div>
+            <div class="live-day-box">
+                <div class="live-day-title" id="liveTodayTitle">Tänään</div>
+                <div class="live-day-val" id="liveTodayVal">-</div>
+                <div class="live-day-sub" id="liveTodaySub">-</div>
+            </div>
+            <div class="live-day-box">
+                <div class="live-day-title" id="liveTomorrowTitle">Huomenna</div>
+                <div class="live-day-val" id="liveTomorrowVal">-</div>
+                <div class="live-day-sub" id="liveTomorrowSub">-</div>
+            </div>
+            <button class="live-cta-btn" onclick="openTodayTomorrowChart()">📈 Tänään &amp; huomenna →</button>
+        </div>
+
         <div class="kpi-grid">
             <div class="kpi-card">
                 <div class="kpi-label" id="kpiSavingsTitle">Toteutunut säästö (historiallinen öljynhinta)</div>
@@ -606,8 +718,8 @@
                 <div>
                     <span style="font-size:0.82rem; font-weight:700; color:var(--muted); display:block; margin-bottom:6px;">AIKAVÄLIN PIKAVALINTA:</span>
                     <div class="btn-group" id="rangeBtnGroup">
-                        <button class="btn-chip" onclick="setChartRange(2, this)">Viimeiset 48 h (15 min)</button>
-                        <button class="btn-chip active" onclick="setChartRange(7, this)">Viimeiset 7 vrk (15 min / 1 h)</button>
+                        <button class="btn-chip active" id="btnRangeTodayTomorrow" onclick="setChartRange('today_tomorrow', this)">Tänään &amp; huomenna (15 min)</button>
+                        <button class="btn-chip" onclick="setChartRange(7, this)">Viimeiset 7 vrk (15 min / 1 h)</button>
                         <button class="btn-chip" onclick="setChartRange(30, this)">Viimeiset 30 vrk (1 h)</button>
                         <button class="btn-chip" onclick="setChartRange(365, this)">Viimeiset 12 kk</button>
                         <button class="btn-chip" id="btnRangeAll" onclick="setChartRange(9999, this)">Koko historia (2021–2026)</button>
@@ -790,8 +902,8 @@ const daysInMonth = (y) => [31, isLeapYear(y) ? 29 : 28, 31, 30, 31, 30, 31, 31,
 
 let priceChart = null;
 let selectedChartRes = 'auto';
-let selectedRangeDays = 7;
-let currentZoomStart = 99.6;
+let selectedRangeDays = 'today_tomorrow';
+let currentZoomStart = 99.9;
 let currentZoomEnd = 100;
 let isProgrammaticZoom = false;
 let zoomDebounceTimer = null;
@@ -1282,6 +1394,158 @@ function runSimulation() {
     if (mobSav) mobSav.innerText = Math.round(scaledAnnualSavings).toLocaleString('fi-FI') + " €";
     if (mobPay) mobPay.innerText = kpiPaybackEl.innerText;
     if (mobShr) mobShr.innerText = `${oilReplacedPct.toFixed(0)} %`;
+
+    updateLiveStatusCard(currentOilRef, currentBreakEvenSpot);
+}
+
+function getLivePriceSlots(startMs, endMs) {
+    if (spot15mPrices.length > 0 && spot15mStart) {
+        const s15Ms = parseNaiveUtcMs(spot15mStart);
+        const e15Ms = s15Ms + (spot15mPrices.length - 1) * 900000;
+        if (endMs >= s15Ms && startMs <= e15Ms) {
+            const slots = [];
+            const firstIdx = Math.max(0, Math.ceil((startMs - s15Ms) / 900000));
+            const lastIdx = Math.min(spot15mPrices.length - 1, Math.floor((endMs - s15Ms) / 900000));
+            for (let i = firstIdx; i <= lastIdx; i++) {
+                slots.push({ ms: s15Ms + i * 900000, val: spot15mPrices[i], hours: 0.25 });
+            }
+            if (slots.length > 0) return { stepMs: 900000, slots };
+        }
+    }
+    if (spotHourlyPrices.length > 8000) {
+        const sHrMs = parseNaiveUtcMs(spotHourlyStart);
+        const eHrMs = sHrMs + (spotHourlyPrices.length - 1) * 3600000;
+        if (endMs >= sHrMs && startMs <= eHrMs) {
+            const slots = [];
+            const firstIdx = Math.max(0, Math.ceil((startMs - sHrMs) / 3600000));
+            const lastIdx = Math.min(spotHourlyPrices.length - 1, Math.floor((endMs - sHrMs) / 3600000));
+            for (let i = firstIdx; i <= lastIdx; i++) {
+                slots.push({ ms: sHrMs + i * 3600000, val: spotHourlyPrices[i], hours: 1 });
+            }
+            if (slots.length > 0) return { stepMs: 3600000, slots };
+        }
+    }
+    return { stepMs: 3600000, slots: [] };
+}
+
+function formatHoursFi(h) {
+    return (Math.round(h * 10) / 10).toFixed(h % 1 === 0 ? 0 : 1).replace('.', ',');
+}
+
+function summarizeDaySlots(slots, breakEven) {
+    if (!slots || slots.length === 0) return null;
+    let totalH = 0, cheapH = 0, sum = 0, minV = Infinity, maxV = -Infinity;
+    for (const s of slots) {
+        totalH += s.hours;
+        if (s.val <= breakEven) cheapH += s.hours;
+        sum += s.val;
+        if (s.val < minV) minV = s.val;
+        if (s.val > maxV) maxV = s.val;
+    }
+    return {
+        totalH,
+        cheapH,
+        avg: sum / slots.length,
+        min: minV,
+        max: maxV
+    };
+}
+
+function updateLiveStatusCard(currentOilRef, currentBreakEvenSpot) {
+    const card = document.getElementById('liveStatusCard');
+    const badge = document.getElementById('liveNowBadge');
+    const headline = document.getElementById('liveNowHeadline');
+    const sub = document.getElementById('liveNowSub');
+    const todayTitle = document.getElementById('liveTodayTitle');
+    const todayVal = document.getElementById('liveTodayVal');
+    const todaySub = document.getElementById('liveTodaySub');
+    const tomTitle = document.getElementById('liveTomorrowTitle');
+    const tomVal = document.getElementById('liveTomorrowVal');
+    const tomSub = document.getElementById('liveTomorrowSub');
+    if (!card) return;
+
+    const nowMs = getNowNaiveUtcMs();
+    const nowDt = new Date(nowMs);
+    const todayStartMs = Date.UTC(nowDt.getUTCFullYear(), nowDt.getUTCMonth(), nowDt.getUTCDate(), 0, 0, 0);
+    const tomorrowStartMs = todayStartMs + 86400000;
+    const tomorrowEndMs = todayStartMs + 2 * 86400000 - 1;
+
+    const todayLabel = `${pad2(nowDt.getUTCDate())}.${pad2(nowDt.getUTCMonth() + 1)}.`;
+    const tomDt = new Date(tomorrowStartMs);
+    const tomLabel = `${pad2(tomDt.getUTCDate())}.${pad2(tomDt.getUTCMonth() + 1)}.`;
+
+    todayTitle.innerText = `Tänään ${todayLabel}`;
+    tomTitle.innerText = `Huomenna ${tomLabel}`;
+
+    const todayData = getLivePriceSlots(todayStartMs, tomorrowStartMs - 1);
+    const tomData = getLivePriceSlots(tomorrowStartMs, tomorrowEndMs);
+
+    const curSlotMs = Math.floor(nowMs / todayData.stepMs) * todayData.stepMs;
+    const curSlot = todayData.slots.find(s => s.ms === curSlotMs);
+
+    if (curSlot) {
+        const endSlotDt = new Date(curSlot.ms + todayData.stepMs);
+        const startSlotDt = new Date(curSlot.ms);
+        const timeWindow = `${pad2(startSlotDt.getUTCHours())}:${pad2(startSlotDt.getUTCMinutes())}–${pad2(endSlotDt.getUTCHours())}:${pad2(endSlotDt.getUTCMinutes())}`;
+        const diff = currentBreakEvenSpot - curSlot.val;
+        const elecCheaper = diff >= 0;
+
+        card.classList.remove('oil-cheaper', 'neutral');
+        badge.classList.remove('elec', 'oil', 'neutral');
+        if (elecCheaper) {
+            badge.classList.add('elec');
+            badge.innerText = `⚡ Sähkö kannattaa nyt (${timeWindow})`;
+            headline.innerText = `Spot ${curSlot.val.toFixed(2).replace('.', ',')} snt/kWh < öljyn raja ${currentBreakEvenSpot.toFixed(1).replace('.', ',')} snt/kWh`;
+            sub.innerText = `Sähkövastus säästää nyt ~${diff.toFixed(1).replace('.', ',')} snt/kWh (öljy ${currentOilRef.toFixed(2).replace('.', ',')} €/l).`;
+        } else {
+            card.classList.add('oil-cheaper');
+            badge.classList.add('oil');
+            badge.innerText = `🛢️ Öljy kannattaa nyt (${timeWindow})`;
+            headline.innerText = `Spot ${curSlot.val.toFixed(2).replace('.', ',')} snt/kWh > öljyn raja ${currentBreakEvenSpot.toFixed(1).replace('.', ',')} snt/kWh`;
+            sub.innerText = `Öljy on nyt ~${Math.abs(diff).toFixed(1).replace('.', ',')} snt/kWh sähköä halvempaa (öljy ${currentOilRef.toFixed(2).replace('.', ',')} €/l).`;
+        }
+    } else {
+        card.classList.remove('oil-cheaper');
+        card.classList.add('neutral');
+        badge.classList.remove('elec', 'oil');
+        badge.classList.add('neutral');
+        badge.innerText = `ℹ️ Tämän hetken spot-hinta ei saatavilla`;
+        headline.innerText = `Öljyn kannattavuusraja: ${currentBreakEvenSpot.toFixed(1).replace('.', ',')} snt/kWh`;
+        sub.innerText = `Öljyllä ${currentOilRef.toFixed(2).replace('.', ',')} €/l sähkövastus kannattaa, kun spot on rajan alapuolella.`;
+    }
+
+    const todayStats = summarizeDaySlots(todayData.slots, currentBreakEvenSpot);
+    if (todayStats) {
+        const pct = Math.round((todayStats.cheapH / todayStats.totalH) * 100);
+        todayVal.innerText = `⚡ ${formatHoursFi(todayStats.cheapH)} / ${formatHoursFi(todayStats.totalH)} h (${pct} %)`;
+        todaySub.innerText = `Spot ${todayStats.min.toFixed(1).replace('.', ',')}–${todayStats.max.toFixed(1).replace('.', ',')} snt (ka. ${todayStats.avg.toFixed(1).replace('.', ',')} snt)`;
+    } else {
+        todayVal.innerText = `Ei dataa`;
+        todaySub.innerText = `Tarkista myöhemmin`;
+    }
+
+    const tomStats = summarizeDaySlots(tomData.slots, currentBreakEvenSpot);
+    if (tomStats && tomStats.totalH >= 4) {
+        const pct = Math.round((tomStats.cheapH / tomStats.totalH) * 100);
+        tomVal.innerText = `⚡ ${formatHoursFi(tomStats.cheapH)} / ${formatHoursFi(tomStats.totalH)} h (${pct} %)`;
+        tomSub.innerText = `Spot ${tomStats.min.toFixed(1).replace('.', ',')}–${tomStats.max.toFixed(1).replace('.', ',')} snt (ka. ${tomStats.avg.toFixed(1).replace('.', ',')} snt)`;
+    } else {
+        tomVal.innerText = `Julkaistaan klo ~14:15`;
+        tomSub.innerText = `Huomisen pörssisähköhinnat päivittyvät iltapäivällä`;
+    }
+}
+
+function openTodayTomorrowChart() {
+    const chartsTabBtn = document.getElementById('navTab-charts');
+    const todayBtn = document.getElementById('btnRangeTodayTomorrow');
+    selectedRangeDays = 'today_tomorrow';
+    selectedChartRes = 'auto';
+    document.querySelectorAll('#rangeBtnGroup .btn-chip').forEach(b => b.classList.remove('active'));
+    if (todayBtn) todayBtn.classList.add('active');
+    document.querySelectorAll('#resBtnGroup .btn-chip').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-res') === 'auto');
+    });
+    switchTab('charts', chartsTabBtn);
 }
 
 // --- GRAAFIEN LASKENTA JA ADAPTIIVINEN ZOOMAUS ---
@@ -1430,10 +1694,42 @@ function updateTimelineBounds() {
         fullTimelineBounds.minMs = base[0].ms;
         fullTimelineBounds.maxMs = base[base.length - 1].ms;
     }
+    if (spot15mPrices.length > 0 && spot15mStart) {
+        const s15EndMs = parseNaiveUtcMs(spot15mStart) + (spot15mPrices.length - 1) * 900000;
+        if (s15EndMs > fullTimelineBounds.maxMs) {
+            fullTimelineBounds.maxMs = s15EndMs;
+        }
+    }
 }
 
 function applyRangeDaysToZoom(days) {
     updateTimelineBounds();
+    const totalSpan = fullTimelineBounds.maxMs - fullTimelineBounds.minMs;
+    if (totalSpan <= 0) return;
+
+    if (days === 'today_tomorrow') {
+        const nowMs = getNowNaiveUtcMs();
+        const nowDt = new Date(nowMs);
+        const todayStartMs = Date.UTC(nowDt.getUTCFullYear(), nowDt.getUTCMonth(), nowDt.getUTCDate(), 0, 0, 0);
+        const todayEndMs = todayStartMs + 86400000 - 900000;
+        const tomorrowEndMs = todayStartMs + 2 * 86400000 - 900000;
+
+        let startMs, endMs;
+        if (fullTimelineBounds.maxMs >= todayStartMs + 3600000) {
+            startMs = Math.max(fullTimelineBounds.minMs, todayStartMs);
+            // Näytetään huominen, jos huomisen hintoja on julkaistu vähintään 3 tuntia
+            const hasTomorrow = fullTimelineBounds.maxMs >= todayStartMs + 86400000 + 3 * 3600000;
+            endMs = Math.min(fullTimelineBounds.maxMs, hasTomorrow ? tomorrowEndMs : todayEndMs);
+        } else {
+            // Jos data on vanhempaa kuin tämä päivä, näytetään viimeiset 48 h
+            endMs = fullTimelineBounds.maxMs;
+            startMs = Math.max(fullTimelineBounds.minMs, endMs - 2 * 86400000);
+        }
+        currentZoomStart = Math.max(0, Math.min(100, ((startMs - fullTimelineBounds.minMs) / totalSpan) * 100));
+        currentZoomEnd = Math.max(0, Math.min(100, ((endMs - fullTimelineBounds.minMs) / totalSpan) * 100));
+        return;
+    }
+
     if (days >= 9000) {
         currentZoomStart = 0;
         currentZoomEnd = 100;
@@ -1441,11 +1737,8 @@ function applyRangeDaysToZoom(days) {
         const nowMs = getNowNaiveUtcMs();
         const endMs = Math.min(fullTimelineBounds.maxMs, nowMs + 86400000);
         const startMs = Math.max(fullTimelineBounds.minMs, endMs - (days * 86400000));
-        const totalSpan = fullTimelineBounds.maxMs - fullTimelineBounds.minMs;
-        if (totalSpan > 0) {
-            currentZoomStart = Math.max(0, Math.min(100, ((startMs - fullTimelineBounds.minMs) / totalSpan) * 100));
-            currentZoomEnd = Math.max(0, Math.min(100, ((endMs - fullTimelineBounds.minMs) / totalSpan) * 100));
-        }
+        currentZoomStart = Math.max(0, Math.min(100, ((startMs - fullTimelineBounds.minMs) / totalSpan) * 100));
+        currentZoomEnd = Math.max(0, Math.min(100, ((endMs - fullTimelineBounds.minMs) / totalSpan) * 100));
     }
 }
 
@@ -1591,6 +1884,8 @@ function renderCharts({ fromZoom = false } = {}) {
     }
 
     const isMobile = window.innerWidth <= 640;
+    const nowMsForLine = getNowNaiveUtcMs();
+    const showNowMarker = nowMsForLine >= viewStartMs && nowMsForLine <= viewEndMs && (actualRes === '15m' || actualRes === '1h');
 
     isProgrammaticZoom = true;
     try {
@@ -1731,7 +2026,24 @@ function renderCharts({ fromZoom = false } = {}) {
                     smooth: false,
                     showSymbol: countPts <= 48,
                     lineStyle: { width: 2, color: '#00205b' },
-                    itemStyle: { color: '#00205b' }
+                    itemStyle: { color: '#00205b' },
+                    markLine: showNowMarker ? {
+                        silent: true,
+                        symbol: ['none', 'none'],
+                        lineStyle: { color: '#ef4444', width: 2, type: 'dashed' },
+                        label: {
+                            show: true,
+                            position: 'insideEndTop',
+                            formatter: 'Nyt',
+                            color: '#dc2626',
+                            fontWeight: 700,
+                            fontSize: 11,
+                            backgroundColor: 'rgba(255,255,255,0.88)',
+                            padding: [2, 5],
+                            borderRadius: 4
+                        },
+                        data: [{ xAxis: nowMsForLine }]
+                    } : undefined
                 },
                 {
                     name: 'Neste 21260 kannattavuusraja',
