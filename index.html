@@ -19,6 +19,8 @@
     <meta name="twitter:description" content="Laske öljykattilan sähkövastuksen pörssisähköohjauksen säästö ja takaisinmaksuaika toteutuneella datalla.">
     <meta name="twitter:image" content="https://harripekonen.github.io/hybridilampo-laskuri/og-preview.png">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2300205b'/%3E%3Cpath d='M36 10L16 36h14l-2 18 20-26H34l2-18z' fill='%2300c49a'/%3E%3C/svg%3E">
+    <script data-goatcounter="https://nenokep.goatcounter.com/count"
+            async src="https://gc.zgo.at/count.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <style>
         :root {
@@ -620,7 +622,7 @@
                 <input type="number" id="efficiency" value="85" min="65" max="98" step="1">
                 <div class="hint">
                     Tyypillinen vuosihyötysuhde: 70–80 % (vanhat/kaksoiskattilat), 80–85 % (1990–2000-luku), 88–92 % (uudet).
-                    Vertailutietoa: <a href="https://www.motiva.fi/tietopankki/pientalon-kaasu-tai-oljylammitys/" target="_blank" rel="noopener">Motiva – Pientalon öljylämmitys</a>.
+                    Vertailutietoa: <a href="https://www.motiva.fi/tietopankki/pientalon-kaasu-tai-oljylammitys/" target="_blank" rel="noopener" data-goatcounter-click="link-motiva" data-goatcounter-title="Linkki: Motiva öljylämmitys">Motiva – Pientalon öljylämmitys</a>.
                 </div>
 
                 <label>Auton keskim. ajosuorite (km/v)</label>
@@ -879,7 +881,8 @@
         Pörssisähkön 15 min ja 1 h toteutuneet hinnat (sis. ALV) haetaan päivittäin <a href="https://sahkotin.fi/" target="_blank" rel="noopener">Sähkötin.fi</a>- ja <a href="https://porssisahko.net/" target="_blank" rel="noopener">Pörssisähkö.net</a>-rajapinnoista, kuukausittaiset lämmitysöljyn keskihinnat <a href="https://stat.fi/" target="_blank" rel="noopener">Tilastokeskuksen</a> taulukosta 11xx ja päivittäinen vertailuhinta Nesteen julkisesta hinnastosta (postinumero 21260, 1 000 l kesälaatu).
         Laskenta olettaa kevyelle polttoöljylle energiasisällön 10 kWh/l ja päästökertoimen 2,68 kg CO₂/l, kuukausittain tasaisen tuntikuorman (kattilan vesitilan varaavuutta ei optimoida ennakkoon) sekä Suomen vähäpäästöiselle sähkölle yksinkertaistuksen 0 g CO₂/kWh (todellinen sähköntuotannon keskiarvo Suomessa on tyypillisesti n. 30–60 g/kWh).
         Takaisinmaksuaika on laskettu 270 € vertailukustannukselle ilman kotitalousvähennystä.
-        Avoin lähdekoodi &amp; palaute: <a href="https://github.com/harripekonen/hybridilampo-laskuri" target="_blank" rel="noopener">GitHub (hybridilampo-laskuri)</a>.
+        Avoin lähdekoodi &amp; palaute: <a href="https://github.com/harripekonen/hybridilampo-laskuri" target="_blank" rel="noopener" data-goatcounter-click="link-github" data-goatcounter-title="Linkki: GitHub-repositorio">GitHub (hybridilampo-laskuri)</a>.
+        Sivustolla käytetään evästeetöntä ja anonyymia kävijätilastointia (GoatCounter) palvelun kehittämiseen.
     </footer>
 </div>
 
@@ -1041,11 +1044,34 @@ function getDataYearBounds() {
     };
 }
 
-function switchTab(tabId, btn) {
+const trackedEvents = new Set();
+function trackEvent(path, title, oncePerSession = false) {
+    if (oncePerSession && trackedEvents.has(path)) return;
+    trackedEvents.add(path);
+    if (window.goatcounter && typeof window.goatcounter.count === 'function') {
+        try {
+            window.goatcounter.count({
+                path: path,
+                title: title || path,
+                event: true
+            });
+        } catch (_) {}
+    }
+}
+
+function switchTab(tabId, btn, skipTrack = false) {
     document.querySelectorAll('.tab-view').forEach(el => el.classList.remove('active'));
     document.querySelectorAll('.nav-tab').forEach(el => el.classList.remove('active'));
     document.getElementById('tab-' + tabId).classList.add('active');
     btn.classList.add('active');
+    if (!skipTrack) {
+        const tabTitles = {
+            calc: 'Välilehti: Säästölaskuri',
+            charts: 'Välilehti: Hintagraafit',
+            guide: 'Välilehti: Toteutusopas'
+        };
+        trackEvent(`tab-${tabId}`, tabTitles[tabId] || `Välilehti: ${tabId}`);
+    }
     if (tabId === 'charts') {
         setTimeout(() => {
             applyRangeDaysToZoom(selectedRangeDays);
@@ -1697,6 +1723,7 @@ function updateLiveStatusCard(currentOilRef, currentBreakEvenSpot) {
 }
 
 function openTodayTomorrowChart() {
+    trackEvent('cta-today-tomorrow', 'Live-kortti: Avaa tänään & huomenna -graafi');
     const chartsTabBtn = document.getElementById('navTab-charts');
     const todayBtn = document.getElementById('btnRangeTodayTomorrow');
     selectedRangeDays = 'today_tomorrow';
@@ -1706,7 +1733,7 @@ function openTodayTomorrowChart() {
     document.querySelectorAll('#resBtnGroup .btn-chip').forEach(b => {
         b.classList.toggle('active', b.getAttribute('data-res') === 'auto');
     });
-    switchTab('charts', chartsTabBtn);
+    switchTab('charts', chartsTabBtn, true);
 }
 
 // --- GRAAFIEN LASKENTA JA ADAPTIIVINEN ZOOMAUS ---
@@ -1979,6 +2006,7 @@ function handleChartDataZoom() {
 
     if (zoomDebounceTimer) clearTimeout(zoomDebounceTimer);
     zoomDebounceTimer = setTimeout(() => {
+        trackEvent('chart-manual-zoom', 'Graafi: Manuaalinen zoomaus', true);
         renderCharts({ fromZoom: true });
     }, 120);
 }
@@ -2039,6 +2067,7 @@ function renderCharts({ fromZoom = false } = {}) {
         priceChart.on('legendselectchanged', (params) => {
             if (params && params.selected) {
                 legendSelected = { ...legendSelected, ...params.selected };
+                trackEvent('chart-legend-toggle', 'Graafi: Käyrän piilotus/näyttö', true);
                 renderCharts({ fromZoom: true });
             }
         });
@@ -2257,6 +2286,9 @@ function setChartRange(days, btn) {
         b.classList.toggle('active', b.getAttribute('data-res') === 'auto');
     });
 
+    const rangeKey = days === 'today_tomorrow' ? 'today_tomorrow' : (days >= 9000 ? 'all' : `${days}d`);
+    trackEvent(`chart-range-${rangeKey}`, `Graafi aikaväli: ${rangeKey}`);
+
     applyRangeDaysToZoom(days);
     renderCharts();
 }
@@ -2265,7 +2297,25 @@ function setChartRes(res, btn) {
     selectedChartRes = res;
     document.querySelectorAll('#resBtnGroup .btn-chip').forEach(b => b.classList.remove('active'));
     if (btn) btn.classList.add('active');
+    trackEvent(`chart-res-${res}`, `Graafi tarkkuus: ${res}`);
     renderCharts({ fromZoom: true });
+}
+
+function trackControlChange(el) {
+    const id = el.id;
+    if (id === 'annualLiters') {
+        trackEvent('calc-edit-liters', 'Laskuri: Muutti öljynkulutusta', true);
+    } else if (id === 'oilMode') {
+        trackEvent(`calc-oil-mode-${el.value}`, `Laskuri: Öljymalli (${el.value})`);
+    } else if (id === 'customOilPrice') {
+        trackEvent('calc-edit-oil-price', 'Laskuri: Muutti omaa öljynhintaa', true);
+    } else if (id === 'controlMode') {
+        trackEvent(`calc-control-mode-${el.value}`, `Laskuri: Ohjauslogiikka (${el.value})`);
+    } else if (id === 'fixedThreshold') {
+        trackEvent('calc-edit-threshold', 'Laskuri: Muutti spot-kynnyshintaa', true);
+    } else if (id === 'elecExtras' || id === 'kwCap' || id === 'efficiency' || id === 'kmPerCar' || id === 'homeScale') {
+        trackEvent('calc-edit-technical', 'Laskuri: Muutti teknisiä oletuksia', true);
+    }
 }
 
 document.querySelectorAll('input, select').forEach(el => {
@@ -2274,6 +2324,7 @@ document.querySelectorAll('input, select').forEach(el => {
         if (document.getElementById('tab-charts').classList.contains('active')) renderCharts({ fromZoom: true });
     });
     el.addEventListener('change', () => {
+        trackControlChange(el);
         runSimulation();
         if (document.getElementById('tab-charts').classList.contains('active')) renderCharts({ fromZoom: true });
     });
