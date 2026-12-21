@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-20",
+  "updated": "2026-12-21",
   "source": "Tilastokeskus (Kuluttajahintaindeksi, Kevyt polttoöljy 1 l, taulukko 11xx) + Neste 21260 päivähinta",
   "unit": "EUR/l (sis. ALV)",
   "current_price": 1.6656,
@@ -124,7 +124,8 @@
     "2026-12-17": 1.6057,
     "2026-12-18": 1.6403,
     "2026-12-19": 1.6656,
-    "2026-12-20": 1.6656
+    "2026-12-20": 1.6656,
+    "2026-12-21": 1.6656
   },
   "neste_config": {
     "postal_code": "21260",
